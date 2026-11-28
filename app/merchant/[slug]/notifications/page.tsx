@@ -11,6 +11,7 @@ import {
 import toast from 'react-hot-toast';
 import { getStoreBySlugAction } from '@/app/actions/store';
 import { getStoreNotificationsAction } from '@/app/actions/notifications';
+import { useMerchantStore } from '@/components/MerchantStoreContext';
 import { storeEngine } from '@/lib/store-engine';
 import { formatCurrency } from '@/lib/currency-engine';
 
@@ -35,9 +36,10 @@ export default function MerchantNotificationsPage() {
   const params = useParams();
   const router = useRouter();
   const slug = params.slug as string;
+  const { store: contextStore, notificationsData, setNotificationsData } = useMerchantStore();
 
-  const [isLoading, setIsLoading] = useState(true);
-  const [store, setStore] = useState<any>(null);
+  const [isLoading, setIsLoading] = useState(!(contextStore && notificationsData));
+  const [store, setStore] = useState<any>(contextStore || null);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(new Set());
   const [hiddenNotifIds, setHiddenNotifIds] = useState<Set<string>>(new Set());
@@ -57,126 +59,139 @@ export default function MerchantNotificationsPage() {
     } catch {}
   }, [slug]);
 
-  // Load Store & Notifications
-  const fetchNotifications = async () => {
+  const buildNotificationList = (data: any, s: any) => {
+    const list: any[] = [];
+
+    // 1. Platform Updates & Broadcasts from Admin
+    const allBroadcasts = data.systemBroadcasts || storeEngine.getBroadcasts() || [];
+    allBroadcasts.forEach((bc: any) => {
+      list.push({
+        id: `broadcast-${bc.id}`,
+        rawId: bc.id,
+        category: 'broadcasts',
+        type: bc.type === 'alert' ? 'danger' : bc.type === 'warning' ? 'warning' : 'system',
+        title: `تحديث من إدارة المنصة: ${bc.title}`,
+        message: bc.message,
+        time: formatRelativeTime(bc.createdAt || new Date()),
+        rawDate: bc.createdAt ? new Date(bc.createdAt) : new Date(),
+        link: null,
+      });
+    });
+
+    // 2. New Orders
+    if (data.recentNewOrders && data.recentNewOrders.length > 0) {
+      data.recentNewOrders.forEach((ord: any) => {
+        let itemsCount = 1;
+        try {
+          const parsed = typeof ord.items === 'string' ? JSON.parse(ord.items) : ord.items;
+          itemsCount = Array.isArray(parsed) ? parsed.reduce((sum: number, it: any) => sum + (it.quantity || 1), 0) : 1;
+        } catch {}
+
+        list.push({
+          id: `order-${ord.id}`,
+          rawId: ord.id,
+          category: 'orders',
+          type: 'order',
+          title: `طلب جديد: ${ord.orderNumber}`,
+          message: `وصلك طلب جديد بقيمة ${formatCurrency(ord.total, ord.currency || s.baseCurrency)} من العميل (${ord.customerName}) يحتوي على ${itemsCount} منتج.`,
+          time: formatRelativeTime(ord.createdAt),
+          rawDate: new Date(ord.createdAt),
+          link: `/merchant/${slug}/orders`,
+        });
+      });
+    }
+
+    // 3. Abandoned Carts
+    if (data.abandoned && data.abandoned.count > 0) {
+      list.push({
+        id: `abandoned-${data.abandoned.count}`,
+        category: 'system',
+        type: 'warning',
+        title: 'تنبيه: سلات شراء متروكة',
+        message: `يوجد ${data.abandoned.count} سلات متروكة في متجرك بقيمة ${formatCurrency(data.abandoned.total, s.baseCurrency)}. يمكنك إرسال تذكيرات للعملاء.`,
+        time: 'نشط الآن',
+        rawDate: new Date(),
+        link: `/merchant/${slug}/abandoned-carts`,
+      });
+    }
+
+    // 4. Low Stock
+    if (data.lowStock && data.lowStock.length > 0) {
+      data.lowStock.forEach((prod: any, idx: number) => {
+        list.push({
+          id: `low-stock-${prod.name}-${idx}`,
+          category: 'system',
+          type: 'danger',
+          title: `تنبيه نفاذ المخزون: ${prod.name}`,
+          message: `تنبيه: مخزون المنتج قارب على الانتهاء، المتبقي ${prod.stock} قطع فقط في المستودع.`,
+          time: 'تنبيه مستمر',
+          rawDate: new Date(),
+          link: `/merchant/${slug}/inventory`,
+        });
+      });
+    }
+
+    // 5. Subscription Plan Details
+    if (data.storeDetails) {
+      const now = new Date();
+      let endDate = data.storeDetails.planEndDate ? new Date(data.storeDetails.planEndDate) : null;
+      if (!endDate || isNaN(endDate.getTime())) {
+        const createdAt = data.storeDetails.createdAt ? new Date(data.storeDetails.createdAt) : new Date();
+        endDate = new Date(createdAt.getTime() + 14 * 24 * 60 * 60 * 1000);
+      }
+      const remaining = Math.max(0, Math.ceil((endDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+
+      if (data.storeDetails.planStatus === 'expired' || (remaining <= 0 && data.storeDetails.planStatus !== 'active' && data.storeDetails.planStatus !== 'suspended')) {
+        list.push({
+          id: `sub-expired`,
+          category: 'system',
+          type: 'danger',
+          title: 'تنبيه: انتهت الفترة التجريبية',
+          message: `انتهت الفترة التجريبية لمتجرك. للاستمرار في استقبال الطلبات يرجى تجديد أو ترقية باقتك الآن.`,
+          time: 'عاجل',
+          rawDate: new Date(),
+          link: `/merchant/${slug}/subscription`,
+        });
+      } else if (data.storeDetails.planStatus === 'trial' || data.storeDetails.planStatus === 'pending_approval') {
+        if (remaining <= 3 && remaining > 0) {
+          list.push({
+            id: `sub-trial-${remaining}`,
+            category: 'system',
+            type: 'info',
+            title: 'تنبيه باقة المنصة التجريبية',
+            message: `تبقى ${remaining} أيام على انتهاء الفترة التجريبية المجانية. يرجى ترقية باقتك لضمان عدم توقف المتجر.`,
+            time: 'تنبيه اشتراك',
+            rawDate: new Date(),
+            link: `/merchant/${slug}/subscription`,
+          });
+        }
+      }
+    }
+
+    return list;
+  };
+
+  // Load Store & Notifications (uses shared layout cache immediately when available)
+  const fetchNotifications = async (forceRemote = false) => {
     if (!slug) return;
-    setIsLoading(true);
+    const matchedContextStore = contextStore && (contextStore.slug === slug || contextStore.id === slug) ? contextStore : null;
+
+    if (!forceRemote && matchedContextStore && notificationsData) {
+      setStore(matchedContextStore);
+      setNotifications(buildNotificationList(notificationsData, matchedContextStore));
+      setIsLoading(false);
+      return;
+    }
+
+    if (!notifications.length) setIsLoading(true);
     try {
-      const s = await getStoreBySlugAction(slug);
+      const s = matchedContextStore || await getStoreBySlugAction(slug);
       if (s) {
         setStore(s);
         const notifsRes = await getStoreNotificationsAction(s.id);
         if (notifsRes && notifsRes.success && notifsRes.data) {
-          const data = notifsRes.data;
-          const list: any[] = [];
-
-          // 1. Platform Updates & Broadcasts from Admin
-          const allBroadcasts = data.systemBroadcasts || storeEngine.getBroadcasts() || [];
-          allBroadcasts.forEach((bc: any) => {
-            list.push({
-              id: `broadcast-${bc.id}`,
-              rawId: bc.id,
-              category: 'broadcasts',
-              type: bc.type === 'alert' ? 'danger' : bc.type === 'warning' ? 'warning' : 'system',
-              title: `تحديث من إدارة المنصة: ${bc.title}`,
-              message: bc.message,
-              time: formatRelativeTime(bc.createdAt || new Date()),
-              rawDate: bc.createdAt ? new Date(bc.createdAt) : new Date(),
-              link: null,
-            });
-          });
-
-          // 2. New Orders
-          if (data.recentNewOrders && data.recentNewOrders.length > 0) {
-            data.recentNewOrders.forEach((ord: any) => {
-              let itemsCount = 1;
-              try {
-                const parsed = typeof ord.items === 'string' ? JSON.parse(ord.items) : ord.items;
-                itemsCount = Array.isArray(parsed) ? parsed.reduce((sum: number, it: any) => sum + (it.quantity || 1), 0) : 1;
-              } catch {}
-
-              list.push({
-                id: `order-${ord.id}`,
-                rawId: ord.id,
-                category: 'orders',
-                type: 'order',
-                title: `طلب جديد: ${ord.orderNumber}`,
-                message: `وصلك طلب جديد بقيمة ${formatCurrency(ord.total, ord.currency || s.baseCurrency)} من العميل (${ord.customerName}) يحتوي على ${itemsCount} منتج.`,
-                time: formatRelativeTime(ord.createdAt),
-                rawDate: new Date(ord.createdAt),
-                link: `/merchant/${slug}/orders`,
-              });
-            });
-          }
-
-          // 3. Abandoned Carts
-          if (data.abandoned && data.abandoned.count > 0) {
-            list.push({
-              id: `abandoned-${data.abandoned.count}`,
-              category: 'system',
-              type: 'warning',
-              title: 'تنبيه: سلات شراء متروكة',
-              message: `يوجد ${data.abandoned.count} سلات متروكة في متجرك بقيمة ${formatCurrency(data.abandoned.total, s.baseCurrency)}. يمكنك إرسال تذكيرات للعملاء.`,
-              time: 'نشط الآن',
-              rawDate: new Date(),
-              link: `/merchant/${slug}/abandoned-carts`,
-            });
-          }
-
-          // 4. Low Stock
-          if (data.lowStock && data.lowStock.length > 0) {
-            data.lowStock.forEach((prod: any, idx: number) => {
-              list.push({
-                id: `low-stock-${prod.name}-${idx}`,
-                category: 'system',
-                type: 'danger',
-                title: `تنبيه نفاذ المخزون: ${prod.name}`,
-                message: `تنبيه: مخزون المنتج قارب على الانتهاء، المتبقي ${prod.stock} قطع فقط في المستودع.`,
-                time: 'تنبيه مستمر',
-                rawDate: new Date(),
-                link: `/merchant/${slug}/inventory`,
-              });
-            });
-          }
-
-          // 5. Subscription Plan Details
-          if (data.storeDetails) {
-            const now = new Date();
-            let endDate = data.storeDetails.planEndDate ? new Date(data.storeDetails.planEndDate) : null;
-            if (!endDate || isNaN(endDate.getTime())) {
-              const createdAt = data.storeDetails.createdAt ? new Date(data.storeDetails.createdAt) : new Date();
-              endDate = new Date(createdAt.getTime() + 14 * 24 * 60 * 60 * 1000);
-            }
-            const remaining = Math.max(0, Math.ceil((endDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
-
-            if (data.storeDetails.planStatus === 'expired' || (remaining <= 0 && data.storeDetails.planStatus !== 'active' && data.storeDetails.planStatus !== 'suspended')) {
-              list.push({
-                id: `sub-expired`,
-                category: 'system',
-                type: 'danger',
-                title: 'تنبيه: انتهت الفترة التجريبية',
-                message: `انتهت الفترة التجريبية لمتجرك. للاستمرار في استقبال الطلبات يرجى تجديد أو ترقية باقتك الآن.`,
-                time: 'عاجل',
-                rawDate: new Date(),
-                link: `/merchant/${slug}/subscription`,
-              });
-            } else if (data.storeDetails.planStatus === 'trial' || data.storeDetails.planStatus === 'pending_approval') {
-              if (remaining <= 3 && remaining > 0) {
-                list.push({
-                  id: `sub-trial-${remaining}`,
-                  category: 'system',
-                  type: 'info',
-                  title: 'تنبيه باقة المنصة التجريبية',
-                  message: `تبقى ${remaining} أيام على انتهاء الفترة التجريبية المجانية. يرجى ترقية باقتك لضمان عدم توقف المتجر.`,
-                  time: 'تنبيه اشتراك',
-                  rawDate: new Date(),
-                  link: `/merchant/${slug}/subscription`,
-                });
-              }
-            }
-          }
-
-          setNotifications(list);
+          setNotificationsData?.(notifsRes.data);
+          setNotifications(buildNotificationList(notifsRes.data, s));
         }
       }
     } catch (e) {
@@ -187,8 +202,8 @@ export default function MerchantNotificationsPage() {
   };
 
   useEffect(() => {
-    fetchNotifications();
-  }, [slug]);
+    fetchNotifications(false);
+  }, [slug, contextStore?.id, notificationsData]);
 
   // Mark single as read / unread
   const handleToggleRead = (id: string) => {
@@ -276,7 +291,7 @@ export default function MerchantNotificationsPage() {
         <div className="flex items-center gap-2 w-full sm:w-auto">
           <button
             type="button"
-            onClick={fetchNotifications}
+            onClick={() => fetchNotifications(true)}
             disabled={isLoading}
             className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-teal-600 transition-colors"
             title="تحديث القائمة"

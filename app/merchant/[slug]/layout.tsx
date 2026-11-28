@@ -115,6 +115,7 @@ export default function MerchantLayout({
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [store, setStore] = useState<Store | null>(null);
   const [plans, setPlans] = useState<SubscriptionPlan[]>(() => storeEngine.getPlans());
+  const [notificationsData, setNotificationsData] = useState<any>(null);
   const [broadcasts, setBroadcasts] = useState<SystemBroadcast[]>([]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
@@ -385,6 +386,7 @@ export default function MerchantLayout({
             getStoreNotificationsAction(s.id)
               .then((notifsRes) => {
                 if (notifsRes && notifsRes.success && notifsRes.data) {
+                  setNotificationsData(notifsRes.data);
                   handleNotifDataRef.current(notifsRes.data, s);
                   if (notifsRes.data.systemBroadcasts && notifsRes.data.systemBroadcasts.length > 0) {
                     setBroadcasts(notifsRes.data.systemBroadcasts);
@@ -1216,7 +1218,7 @@ export default function MerchantLayout({
 
         {/* Page Children Container */}
         <main className="p-3 sm:p-8 flex-1">
-          <MerchantStoreProvider value={{ store, setStore, plans }}>
+          <MerchantStoreProvider value={{ store, setStore, plans, notificationsData, setNotificationsData }}>
             {children}
           </MerchantStoreProvider>
         </main>

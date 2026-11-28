@@ -39,6 +39,8 @@ html {
   color: var(--text-main);
   text-size-adjust: 100%;
   -webkit-text-size-adjust: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: var(--seen-scrollbar-thumb, #64748b) var(--seen-scrollbar-track, transparent);
 }
 
 body {
@@ -73,20 +75,29 @@ body {
   scrollbar-width: none;
 }
 
-/* Custom subtle scrollbar */
+/* Custom visible & themeable scrollbar */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 9px;
+  height: 9px;
 }
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: var(--seen-scrollbar-track, transparent);
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: var(--seen-scrollbar-thumb, #64748b);
   border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--seen-scrollbar-thumb-hover, #475569);
+  border: 1px solid transparent;
+  background-clip: content-box;
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: var(--seen-scrollbar-thumb, #64748b);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
 /* Mobile Touch Feedback */
@@ -134,6 +145,20 @@ body {
 
 .animate-offers-shimmer {
   animation: offersShimmer 2.8s ease-in-out infinite;
+}
+
+@keyframes offersMarqueeMove {
+  0% { transform: translateX(0%); }
+  100% { transform: translateX(-50%); }
+}
+
+.animate-offers-marquee {
+  animation: offersMarqueeMove 28s linear infinite;
+}
+
+.offers-marquee-box:hover .animate-offers-marquee,
+.offers-marquee-box:focus-within .animate-offers-marquee {
+  animation-play-state: paused;
 }
 
 /* Thermal receipt & A4 Invoice Print Media */

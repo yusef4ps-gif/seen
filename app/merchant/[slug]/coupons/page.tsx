@@ -6,6 +6,7 @@ import { Ticket, Plus, Tag, Trash2, Clock, X, CheckSquare, Square, Layers, Check
 import { getStoreBySlugAction, getProductsByStoreAction } from '@/app/actions/store';
 import { getCouponsAction, createCouponAction, deleteCouponAction } from '@/app/actions/coupon';
 import { logActivityAction } from '@/app/actions/activity';
+import { useMerchantStore } from '@/components/MerchantStoreContext';
 import { Store } from '@/lib/types';
 import { formatCurrency } from '@/lib/currency-engine';
 import { authEngine } from '@/lib/auth-engine';
@@ -13,8 +14,9 @@ import { authEngine } from '@/lib/auth-engine';
 export default function MerchantCouponsPage() {
   const params = useParams();
   const slug = params.slug as string;
+  const { store: contextStore } = useMerchantStore();
 
-  const [store, setStore] = useState<Store | null>(null);
+  const [store, setStore] = useState<Store | null>(contextStore);
   const [coupons, setCoupons] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -34,7 +36,9 @@ export default function MerchantCouponsPage() {
   useEffect(() => {
     async function init() {
       if (slug) {
-        const s = await getStoreBySlugAction(slug);
+        const s = (contextStore && (contextStore.slug === slug || contextStore.id === slug))
+          ? contextStore
+          : await getStoreBySlugAction(slug);
         if (s) {
           setStore(s as any);
           const [cpns, prods] = await Promise.all([
@@ -47,7 +51,7 @@ export default function MerchantCouponsPage() {
       }
     }
     init();
-  }, [slug]);
+  }, [slug, contextStore?.id]);
 
   const handleCreateCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,7 +130,7 @@ export default function MerchantCouponsPage() {
             <span>كوبونات التخفيض</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            أنشئ أكواد الخصم لعملائك لزيادة الولاء والمبيعات
+            أنشئ أكواد الخصم لعملائك لزيادة الولاء والمبيعات — وتظهر الكوبونات النشطة تلقائياً في الشريط المتحرك أعلى المتجر
           </p>
         </div>
         <button 

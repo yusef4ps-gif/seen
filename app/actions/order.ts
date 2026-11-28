@@ -6,7 +6,7 @@ import { requireStoreOwner } from '@/app/actions/auth';
 import { sendEmail, EmailTemplates } from '@/lib/notification-engine';
 import { convertCurrency } from '@/lib/currency-engine';
 import { extractDigitalMetaFromTags } from '@/lib/digital-assets';
-import { invalidateCachedProducts } from '@/lib/server-cache';
+import { invalidateCachedProducts, invalidateCachedCoupons, invalidateCachedNotifications } from '@/lib/server-cache';
 
 export async function createOrderAction(data: any) {
   try {
@@ -112,28 +112,32 @@ export async function createOrderAction(data: any) {
     const effectivePaymentMethod = authoritativeTotal <= 0 ? 'free' : (data.paymentMethod || 'cod');
     const effectiveStatus = authoritativeTotal <= 0 || effectivePaymentMethod === 'cod' ? 'new' : 'pending_payment';
 
-    // Determine the next sequential order number for this store
-    const storeOrderCount = await prisma.order.count({
-      where: { storeId: effectiveStoreId }
-    });
-    const sequentialOrderNumber = `#${1000 + storeOrderCount + 1}`;
-
-    // Resolve or link Customer in CRM
+    // Determine the next sequential order number and resolve CRM customer in parallel
     let linkedCustomerId = data.customerId || null;
-    if (!linkedCustomerId && effectiveStoreId && (data.customerPhone || data.customerEmail)) {
-      const cleanPhone = data.customerPhone ? data.customerPhone.replace(/[^0-9]/g, '') : '';
-      const existingCustomer = await prisma.customer.findFirst({
-        where: {
-          storeId: effectiveStoreId,
-          OR: [
-            ...(cleanPhone ? [{ phone: cleanPhone }, { phone: data.customerPhone }] : []),
-            ...(data.customerEmail ? [{ email: data.customerEmail }] : [])
-          ]
-        }
-      });
-      if (existingCustomer) {
-        linkedCustomerId = existingCustomer.id;
-      }
+    const cleanPhone = data.customerPhone ? data.customerPhone.replace(/[^0-9]/g, '') : '';
+    const cleanEmail = data.customerEmail ? String(data.customerEmail).trim().toLowerCase() : '';
+
+    const [storeOrderCount, existingCustomer] = await Promise.all([
+      prisma.order.count({
+        where: { storeId: effectiveStoreId },
+      }),
+      !linkedCustomerId && effectiveStoreId && (cleanPhone || cleanEmail)
+        ? prisma.customer.findFirst({
+            where: {
+              storeId: effectiveStoreId,
+              OR: [
+                ...(cleanPhone ? [{ phone: cleanPhone }, { phone: data.customerPhone }] : []),
+                ...(cleanEmail ? [{ email: { equals: cleanEmail, mode: 'insensitive' as const } }] : []),
+              ],
+            },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const sequentialOrderNumber = `#${1000 + storeOrderCount + 1}`;
+    if (!linkedCustomerId && existingCustomer) {
+      linkedCustomerId = existingCustomer.id;
     }
 
     // 1. Create the order with server-computed amounts
@@ -162,56 +166,84 @@ export async function createOrderAction(data: any) {
       }
     });
 
+    // Run independent post-order updates in parallel so checkout/free claims respond quickly
+    const postOrderTasks: Promise<any>[] = [];
+
     if (validCouponId) {
-      await prisma.coupon.update({
-        where: { id: validCouponId },
-        data: { usageCount: { increment: 1 } }
-      }).catch(() => {});
+      postOrderTasks.push(
+        prisma.coupon.update({
+          where: { id: validCouponId },
+          data: { usageCount: { increment: 1 } }
+        }).catch(() => {})
+      );
+      invalidateCachedCoupons(effectiveStoreId);
     }
 
-    // Update Customer CRM statistics in database
     if (linkedCustomerId) {
-      await prisma.customer.update({
-        where: { id: linkedCustomerId },
-        data: {
-          ordersCount: { increment: 1 },
-          totalSpent: { increment: authoritativeTotal },
-          lastLoginAt: new Date()
-        }
-      }).catch(err => console.error('Failed to update customer CRM stats:', err));
+      postOrderTasks.push(
+        prisma.customer.update({
+          where: { id: linkedCustomerId },
+          data: {
+            ordersCount: { increment: 1 },
+            totalSpent: { increment: authoritativeTotal },
+            lastLoginAt: new Date()
+          }
+        }).catch(err => console.error('Failed to update customer CRM stats:', err))
+      );
     }
 
-    // 2. Decrement stock & increment sales count safely for each item
     if (data.items && Array.isArray(data.items)) {
       for (const item of data.items) {
         if (!item?.productId) continue;
         const qty = Math.max(1, Number(item.quantity) || 1);
-        const prodExists = await prisma.product.findUnique({ where: { id: item.productId }, select: { id: true, stock: true } });
-        if (prodExists) {
-          await prisma.product.update({
-            where: { id: item.productId },
-            data: {
-              stock: { decrement: Math.min(qty, Math.max(0, prodExists.stock)) },
-              salesCount: { increment: qty }
-            }
-          });
-        }
+        postOrderTasks.push(
+          prisma.product.findUnique({ where: { id: item.productId }, select: { id: true, stock: true } })
+            .then((prodExists) => {
+              if (!prodExists) return null;
+              return prisma.product.update({
+                where: { id: item.productId },
+                data: {
+                  stock: { decrement: Math.min(qty, Math.max(0, prodExists.stock)) },
+                  salesCount: { increment: qty }
+                }
+              });
+            })
+            .catch(() => null)
+        );
 
         if (item.variantId) {
-          const variantExists = await prisma.productVariant.findUnique({ where: { id: item.variantId }, select: { id: true, stock: true } });
-          if (variantExists) {
-            await prisma.productVariant.update({
-              where: { id: item.variantId },
-              data: {
-                stock: { decrement: Math.min(qty, Math.max(0, variantExists.stock)) }
-              }
-            });
-          }
+          postOrderTasks.push(
+            prisma.productVariant.findUnique({ where: { id: item.variantId }, select: { id: true, stock: true } })
+              .then((variantExists) => {
+                if (!variantExists) return null;
+                return prisma.productVariant.update({
+                  where: { id: item.variantId },
+                  data: {
+                    stock: { decrement: Math.min(qty, Math.max(0, variantExists.stock)) }
+                  }
+                });
+              })
+              .catch(() => null)
+          );
         }
       }
     }
 
-    // 3. Send email alert to store owner if email configured
+    if (data.customerPhone && effectiveStoreId) {
+      postOrderTasks.push(
+        prisma.abandonedCart.updateMany({
+          where: {
+            storeId: effectiveStoreId,
+            customerPhone: data.customerPhone,
+            recovered: false
+          },
+          data: {
+            recovered: true
+          }
+        }).catch(() => null)
+      );
+    }
+
     if (store && store.email) {
       sendEmail({
         to: store.email,
@@ -227,21 +259,12 @@ export async function createOrderAction(data: any) {
       }).catch(err => console.error('Failed to send merchant order alert email:', err));
     }
 
-      // 4. Mark Abandoned Cart as recovered (if any)
-    if (data.customerPhone && effectiveStoreId) {
-      await prisma.abandonedCart.updateMany({
-        where: {
-          storeId: effectiveStoreId,
-          customerPhone: data.customerPhone,
-          recovered: false
-        },
-        data: {
-          recovered: true
-        }
-      });
+    if (postOrderTasks.length > 0) {
+      await Promise.all(postOrderTasks);
     }
 
     invalidateCachedProducts(effectiveStoreId);
+    invalidateCachedNotifications(effectiveStoreId);
 
     return { success: true, order };
   } catch (error) {
@@ -305,6 +328,8 @@ export async function updateOrderStatusAction(id: string, status: string) {
       where: { id },
       data: { status }
     });
+
+    invalidateCachedNotifications(order.storeId);
 
     // Send Delivery Notification and Review Request
     if (status === 'delivered' && order.status !== 'delivered') {

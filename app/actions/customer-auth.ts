@@ -45,14 +45,26 @@ async function issueCustomerSessionCookie(sessionData: {
 
 export async function registerCustomerAction(storeId: string, name: string, email: string, phone: string, password?: string) {
   try {
-    const cleanEmail = email?.trim() || '';
+    const cleanName = name?.trim() || '';
+    const cleanEmail = email?.trim().toLowerCase() || '';
     const cleanPhone = phone?.trim() || '';
-    if (!name || (!cleanEmail && !cleanPhone)) {
+    if (!cleanName || (!cleanEmail && !cleanPhone)) {
       return { success: false, error: 'الاسم ورقم الهاتف أو الإيميل مطلوبة' };
+    }
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return { success: false, error: 'يرجى إدخال بريد إلكتروني صحيح' };
+    }
+    if (password !== undefined && password.trim().length < 6) {
+      return { success: false, error: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل' };
     }
 
     const existingEmail = cleanEmail
-      ? await prisma.customer.findUnique({ where: { storeId_email: { storeId, email: cleanEmail } } })
+      ? await prisma.customer.findFirst({
+          where: {
+            storeId,
+            email: { equals: cleanEmail, mode: 'insensitive' },
+          },
+        })
       : null;
     if (existingEmail && (existingEmail.authProvider !== 'guest' || existingEmail.password)) {
       return { success: false, error: 'هذا الإيميل مسجل مسبقاً في هذا المتجر' };
@@ -76,7 +88,7 @@ export async function registerCustomerAction(storeId: string, name: string, emai
       ? await prisma.customer.update({
           where: { id: guestToUpgrade.id },
           data: {
-            name,
+            name: cleanName,
             email: cleanEmail || guestToUpgrade.email || null,
             phone: cleanPhone || guestToUpgrade.phone || null,
             password: hashedPassword,
@@ -87,7 +99,7 @@ export async function registerCustomerAction(storeId: string, name: string, emai
       : await prisma.customer.create({
           data: {
             storeId,
-            name,
+            name: cleanName,
             email: cleanEmail || null,
             phone: cleanPhone || null,
             password: hashedPassword,
@@ -103,7 +115,9 @@ export async function registerCustomerAction(storeId: string, name: string, emai
       phone: newCustomer.phone,
     };
 
-    return { success: true, customer: sessionData };
+    await issueCustomerSessionCookie(sessionData);
+
+    return { success: true, authenticated: true, customer: sessionData };
   } catch (error: any) {
     console.error('Customer Registration Error:', error);
     return { success: false, error: 'حدث خطأ غير متوقع أثناء التسجيل' };
@@ -112,14 +126,19 @@ export async function registerCustomerAction(storeId: string, name: string, emai
 
 export async function loginCustomerAction(storeId: string, emailOrPhone: string, password?: string) {
   try {
-    if (!emailOrPhone) {
+    const cleanInput = emailOrPhone?.trim() || '';
+    if (!cleanInput) {
       return { success: false, error: 'يرجى إدخال البريد الإلكتروني أو رقم الهاتف' };
     }
+    const normalizedEmail = cleanInput.includes('@') ? cleanInput.toLowerCase() : cleanInput;
 
     const customer = await prisma.customer.findFirst({
       where: {
         storeId,
-        OR: [{ email: emailOrPhone }, { phone: emailOrPhone }],
+        OR: [
+          { email: { equals: normalizedEmail, mode: 'insensitive' } },
+          { phone: cleanInput },
+        ],
       },
     });
 
@@ -142,7 +161,7 @@ export async function loginCustomerAction(storeId: string, emailOrPhone: string,
     await prisma.customer.update({
       where: { id: customer.id },
       data: { lastLoginAt: new Date() },
-    });
+    }).catch(() => {});
 
     const sessionData = {
       customerId: customer.id,
@@ -152,7 +171,9 @@ export async function loginCustomerAction(storeId: string, emailOrPhone: string,
       phone: customer.phone,
     };
 
-    return { success: true, customer: sessionData };
+    await issueCustomerSessionCookie(sessionData);
+
+    return { success: true, authenticated: true, customer: sessionData };
   } catch (error: any) {
     console.error('Customer Login Error:', error);
     return { success: false, error: 'حدث خطأ غير متوقع أثناء تسجيل الدخول' };
@@ -218,10 +239,18 @@ export async function deleteCustomerAccountAction() {
 
 export async function customerForgotPasswordAction(storeId: string, email: string) {
   try {
-    const customer = await prisma.customer.findUnique({ where: { storeId_email: { storeId, email } } });
+    const cleanEmail = email?.trim().toLowerCase() || '';
+    if (!cleanEmail) return { success: false, error: 'يرجى إدخال البريد الإلكتروني' };
+    const customer = await prisma.customer.findFirst({
+      where: {
+        storeId,
+        email: { equals: cleanEmail, mode: 'insensitive' },
+      },
+    });
     if (!customer) return { success: false, error: 'البريد الإلكتروني غير مسجل' };
     if (!customer.password) return { success: false, error: 'هذا الحساب مسجل عبر جوجل' };
 
+    const targetEmail = customer.email || cleanEmail;
     const token = Math.random().toString(36).substring(2, 15);
     const expiry = new Date(Date.now() + 1000 * 60 * 60);
 
@@ -232,10 +261,10 @@ export async function customerForgotPasswordAction(storeId: string, email: strin
 
     const store = await prisma.store.findUnique({ where: { id: storeId } });
     const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
-    const resetLink = `${baseUrl}/store/${store?.slug}/reset-password?token=${token}&email=${encodeURIComponent(email)}`;
+    const resetLink = `${baseUrl}/store/${store?.slug}/reset-password?token=${token}&email=${encodeURIComponent(targetEmail)}`;
 
     await sendEmail({
-      to: email,
+      to: targetEmail,
       subject: `إعادة تعيين كلمة المرور - متجر ${store?.name}`,
       html: `
         <div dir='rtl' style='font-family: Arial; padding: 20px;'>
@@ -256,14 +285,19 @@ export async function customerForgotPasswordAction(storeId: string, email: strin
 
 export async function resetCustomerPasswordAction(slug: string, email: string, token: string, newPassword: string) {
   try {
-    if (!email || !token || !newPassword || newPassword.length < 6) {
+    const cleanEmail = email?.trim().toLowerCase() || '';
+    if (!cleanEmail || !token || !newPassword || newPassword.length < 6) {
       return { success: false, error: 'بيانات غير مكتملة أو كلمة المرور قصيرة جداً (6 أحرف على الأقل)' };
     }
     const store = await prisma.store.findFirst({ where: { OR: [{ slug }, { id: slug }] } });
     if (!store) return { success: false, error: 'المتجر غير موجود' };
 
     const customer = await prisma.customer.findFirst({
-      where: { storeId: store.id, email: email.trim(), resetToken: token },
+      where: {
+        storeId: store.id,
+        email: { equals: cleanEmail, mode: 'insensitive' },
+        resetToken: token,
+      },
     });
     if (!customer || !customer.resetTokenExpiry || customer.resetTokenExpiry < new Date()) {
       return { success: false, error: 'رابط إعادة التعيين غير صالح أو منتهي الصلاحية' };
@@ -287,8 +321,10 @@ export async function resetCustomerPasswordAction(slug: string, email: string, t
 
 export async function sendCustomerVerificationCodeAction(emailOrPhone: string, name: string) {
   try {
+    const cleanTarget = emailOrPhone?.trim() || '';
+    const normalizedTarget = cleanTarget.includes('@') ? cleanTarget.toLowerCase() : cleanTarget;
     const code = Math.floor(1000 + Math.random() * 9000).toString();
-    const challenge = await createOtpChallengeToken(emailOrPhone, code, 600);
+    const challenge = await createOtpChallengeToken(normalizedTarget, code, 600);
 
     cookies().set(CUSTOMER_OTP_COOKIE, challenge, {
       httpOnly: true,
@@ -298,9 +334,9 @@ export async function sendCustomerVerificationCodeAction(emailOrPhone: string, n
       maxAge: 600,
     });
 
-    if (emailOrPhone.includes('@')) {
+    if (normalizedTarget.includes('@')) {
       const result = await sendEmail({
-        to: emailOrPhone,
+        to: normalizedTarget,
         subject: 'كود التحقق الخاص بك من منصة سِين',
         html: EmailTemplates.VerificationCode(name, code),
       });
@@ -309,7 +345,7 @@ export async function sendCustomerVerificationCodeAction(emailOrPhone: string, n
       }
     } else {
       const result = await sendWhatsAppMessage({
-        to: emailOrPhone,
+        to: normalizedTarget,
         message: `مرحباً ${name}،\nكود التحقق الخاص بك هو: *${code}*\nلا تشارك هذا الكود مع أحد.`,
       });
       if (!result.success && !result.simulated) {
@@ -326,8 +362,10 @@ export async function sendCustomerVerificationCodeAction(emailOrPhone: string, n
 
 export async function verifyCustomerOtpAction(emailOrPhone: string, code: string, customerId: string) {
   try {
+    const cleanTarget = emailOrPhone?.trim() || '';
+    const normalizedTarget = cleanTarget.includes('@') ? cleanTarget.toLowerCase() : cleanTarget;
     const challengeToken = cookies().get(CUSTOMER_OTP_COOKIE)?.value;
-    const valid = await verifyOtpChallengeToken(challengeToken, emailOrPhone, code);
+    const valid = await verifyOtpChallengeToken(challengeToken, normalizedTarget, code);
     if (!valid) {
       return { success: false, error: 'كود التحقق غير صحيح أو منتهي الصلاحية' };
     }
@@ -380,5 +418,155 @@ export async function recordCustomerVisitAction(storeId: string) {
     return { success: true };
   } catch {
     return { success: false };
+  }
+}
+
+export async function getCustomerProfileAction(storeId: string) {
+  try {
+    const session = await getCurrentCustomerAction();
+    if (!session || session.storeId !== storeId) {
+      return { success: false, error: 'غير مسجل الدخول' };
+    }
+
+    const customer = await prisma.customer.findUnique({
+      where: { id: session.customerId },
+      select: {
+        id: true,
+        storeId: true,
+        name: true,
+        email: true,
+        phone: true,
+        avatarUrl: true,
+        authProvider: true,
+        ordersCount: true,
+        totalSpent: true,
+        createdAt: true,
+      },
+    });
+
+    if (!customer || customer.storeId !== storeId) {
+      return { success: false, error: 'الحساب غير موجود' };
+    }
+
+    return { success: true, profile: customer };
+  } catch (err: any) {
+    console.error('getCustomerProfileAction error:', err);
+    return { success: false, error: 'تعذر تحميل بيانات الملف الشخصي' };
+  }
+}
+
+export async function updateCustomerProfileAction(
+  storeId: string,
+  data: { name: string; phone?: string; email?: string; avatarUrl?: string | null }
+) {
+  try {
+    const session = await getCurrentCustomerAction();
+    if (!session || session.storeId !== storeId) {
+      return { success: false, error: 'غير مسجل الدخول' };
+    }
+
+    const existing = await prisma.customer.findUnique({
+      where: { id: session.customerId },
+    });
+    if (!existing || existing.storeId !== storeId) {
+      return { success: false, error: 'الحساب غير موجود' };
+    }
+
+    const cleanName = data.name?.trim() || '';
+    if (cleanName.length < 2) {
+      return { success: false, error: 'يرجى إدخال الاسم الكامل بشكل صحيح' };
+    }
+
+    const cleanPhone = data.phone !== undefined ? data.phone.trim() : existing.phone || '';
+    if (cleanPhone) {
+      const phoneConflict = await prisma.customer.findFirst({
+        where: {
+          storeId,
+          phone: cleanPhone,
+          id: { not: existing.id },
+        },
+        select: { id: true },
+      });
+      if (phoneConflict) {
+        return { success: false, error: 'رقم الجوال مستخدم لحساب آخر في هذا المتجر' };
+      }
+    }
+
+    let nextEmail = existing.email;
+    if (!existing.email && data.email && data.email.trim()) {
+      const candidateEmail = data.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidateEmail)) {
+        return { success: false, error: 'صيغة البريد الإلكتروني غير صحيحة' };
+      }
+      const emailConflict = await prisma.customer.findFirst({
+        where: {
+          storeId,
+          email: { equals: candidateEmail, mode: 'insensitive' },
+          id: { not: existing.id },
+        },
+        select: { id: true },
+      });
+      if (emailConflict) {
+        return { success: false, error: 'البريد الإلكتروني مرتبط بحساب آخر في هذا المتجر' };
+      }
+      nextEmail = candidateEmail;
+    }
+
+    let nextAvatarUrl = existing.avatarUrl;
+    if (data.avatarUrl === null || data.avatarUrl === '') {
+      nextAvatarUrl = null;
+    } else if (typeof data.avatarUrl === 'string' && data.avatarUrl.trim()) {
+      const trimmedAvatar = data.avatarUrl.trim();
+      const isAllowedAvatar =
+        trimmedAvatar.startsWith('data:image/') ||
+        trimmedAvatar.startsWith('https://') ||
+        trimmedAvatar.startsWith('http://') ||
+        trimmedAvatar.startsWith('/api/');
+      if (!isAllowedAvatar || trimmedAvatar.length > 450_000) {
+        return { success: false, error: 'تنسيق أو حجم الصورة الشخصية غير صالح' };
+      }
+      nextAvatarUrl = trimmedAvatar;
+    }
+
+    if (!cleanPhone && !nextEmail) {
+      return { success: false, error: 'يجب توفر بريد إلكتروني أو رقم جوال واحد على الأقل' };
+    }
+
+    const updated = await prisma.customer.update({
+      where: { id: existing.id },
+      data: {
+        name: cleanName,
+        phone: cleanPhone || null,
+        email: nextEmail,
+        avatarUrl: nextAvatarUrl,
+      },
+      select: {
+        id: true,
+        storeId: true,
+        name: true,
+        email: true,
+        phone: true,
+        avatarUrl: true,
+        authProvider: true,
+      },
+    });
+
+    const sessionData = {
+      customerId: updated.id,
+      storeId: updated.storeId,
+      name: updated.name,
+      email: updated.email,
+      phone: updated.phone,
+    };
+    await issueCustomerSessionCookie(sessionData);
+
+    return {
+      success: true,
+      customer: sessionData,
+      profile: updated,
+    };
+  } catch (err: any) {
+    console.error('updateCustomerProfileAction error:', err);
+    return { success: false, error: 'تعذر حفظ التغييرات، حاول مرة أخرى' };
   }
 }

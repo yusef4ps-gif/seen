@@ -3,6 +3,42 @@
 import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { requireStoreOwner } from '@/app/actions/auth';
+import { getCachedCoupons, setCachedCoupons, invalidateCachedCoupons } from '@/lib/server-cache';
+
+export async function getActiveStoreCouponsAction(storeId: string) {
+  if (!storeId) return [];
+  const cached = getCachedCoupons(storeId);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const coupons = await prisma.coupon.findMany({
+      where: {
+        storeId,
+        isActive: true,
+      },
+      select: {
+        id: true,
+        code: true,
+        discount: true,
+        type: true,
+        maxUses: true,
+        usageCount: true,
+        expiry: true,
+        appliesTo: true,
+        isActive: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    setCachedCoupons(storeId, coupons, 60_000);
+    return coupons;
+  } catch (error) {
+    console.error('Error fetching active store coupons:', error);
+    return [];
+  }
+}
 
 export async function getCouponsAction(storeId: string) {
   try {
@@ -51,7 +87,9 @@ export async function createCouponAction(data: {
         code: data.code.toUpperCase(),
       }
     });
-    
+
+    invalidateCachedCoupons(data.storeId);
+
     // Attempt to get the store slug to revalidate path
     try {
       const store = await prisma.store.findUnique({ where: { id: data.storeId } });
@@ -78,6 +116,7 @@ export async function deleteCouponAction(id: string, storeId: string, slug: stri
         id,
       }
     });
+    invalidateCachedCoupons(storeId);
     try {
       revalidatePath(`/merchant/${slug}/coupons`, 'page');
       revalidatePath(`/store/${slug}`, 'page');

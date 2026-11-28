@@ -1,18 +1,76 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { 
-  ArrowLeft, Package, User, LogOut, CheckCircle2, ShoppingBag, 
-  Settings, Lock, Eye, Briefcase, CalendarCheck, Sparkles, Download, FileText,
-  MessageSquare, Send 
+import toast from 'react-hot-toast';
+import {
+  LayoutDashboard,
+  FolderDown,
+  CalendarCheck,
+  ShoppingBag,
+  MessageSquare,
+  UserCog,
+  Globe,
+  LogOut,
+  Menu,
+  X,
+  Bell,
+  Lock,
+  Eye,
+  EyeOff,
+  Download,
+  FileText,
+  Send,
+  Sparkles,
+  Package,
+  Briefcase,
+  ArrowRight,
+  CheckCircle2,
+  Upload,
+  Trash2,
+  User,
+  ExternalLink,
+  MessageCircle,
+  BookOpen,
 } from 'lucide-react';
-import { getCurrentCustomerAction, logoutCustomerAction, changeCustomerPasswordAction, recordCustomerVisitAction } from '@/app/actions/customer-auth';
-import { getMyCustomerMessagesAction, markCustomerMessagesReadAction, sendCustomerReplyAction, CustomerThreadMessage } from '@/app/actions/customer-messages';
-import { getStoreBySlugAction } from '@/app/actions/store';
+import {
+  getCurrentCustomerAction,
+  getCustomerProfileAction,
+  updateCustomerProfileAction,
+  logoutCustomerAction,
+  changeCustomerPasswordAction,
+  recordCustomerVisitAction,
+} from '@/app/actions/customer-auth';
+import {
+  getMyCustomerMessagesAction,
+  markCustomerMessagesReadAction,
+  sendCustomerReplyAction,
+  CustomerThreadMessage,
+} from '@/app/actions/customer-messages';
+import { getStoreBySlugAction, getProductsByStoreAction } from '@/app/actions/store';
 import { getCustomerOrdersAction } from '@/app/actions/order';
-import { formatCurrency, convertCurrency, DEFAULT_CURRENCIES } from '@/lib/currency-engine';
+import { formatCurrency, convertCurrency } from '@/lib/currency-engine';
+import { resolveStorePalette } from '@/lib/theme-colors';
+import {
+  classifyCustomerOrderItem,
+  getDigitalFileBadge,
+  CustomerPortalOrderItem,
+} from '@/lib/customer-portal-utils';
+import CustomerAuthModal from '@/components/CustomerAuthModal';
+import { formatWhatsAppUrl } from '@/components/WhatsAppSupportButton';
+
+type PortalTab = 'overview' | 'library' | 'consultations' | 'orders' | 'messages' | 'settings';
+
+function normalizeTabParam(tab: string | null): PortalTab {
+  if (tab === 'overview') return 'overview';
+  if (tab === 'library' || tab === 'downloads' || tab === 'files') return 'library';
+  if (tab === 'consultations' || tab === 'bookings') return 'consultations';
+  if (tab === 'orders' || tab === 'purchases') return 'orders';
+  if (tab === 'messages') return 'messages';
+  if (tab === 'settings' || tab === 'profile') return 'settings';
+  return 'overview';
+}
 
 export default function CustomerAccountPage() {
   const params = useParams();
@@ -21,29 +79,76 @@ export default function CustomerAccountPage() {
   const slug = params.slug as string;
 
   const tabParam = searchParams.get('tab');
-  const initialTab: 'orders' | 'library' | 'messages' | 'settings' = 
-    tabParam === 'settings' ? 'settings' : tabParam === 'library' ? 'library' : tabParam === 'messages' ? 'messages' : 'orders';
+  const detailParam = searchParams.get('detail');
 
   const [store, setStore] = useState<any>(null);
   const [customer, setCustomer] = useState<any>(null);
+  const [profileMeta, setProfileMeta] = useState<any>(null);
   const [orders, setOrders] = useState<any[]>([]);
+  const [storeProducts, setStoreProducts] = useState<any[]>([]);
   const [messages, setMessages] = useState<CustomerThreadMessage[]>([]);
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
   const [replyText, setReplyText] = useState('');
   const [isSendingReply, setIsSendingReply] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'orders' | 'library' | 'messages' | 'settings'>(initialTab);
+
+  const [activeTab, setActiveTab] = useState<PortalTab>(() => normalizeTabParam(tabParam));
+  const [selectedDigitalId, setSelectedDigitalId] = useState<string | null>(detailParam);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  // Profile Edit State
+  const [profileName, setProfileName] = useState('');
+  const [profilePhone, setProfilePhone] = useState('');
+  const [profileEmail, setProfileEmail] = useState('');
+  const [profileAvatar, setProfileAvatar] = useState<string | null>(null);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   // Password Change State
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
   const [passError, setPassError] = useState('');
   const [passSuccess, setPassSuccess] = useState('');
   const [isChangingPass, setIsChangingPass] = useState(false);
 
+  const hydratePortalForCustomer = async (s: any, cust: any) => {
+    setCustomer(cust);
+    setProfileName(cust.name || '');
+    setProfilePhone(cust.phone || '');
+    setProfileEmail(cust.email || '');
+
+    const [ords, prods, msgRes, profRes] = await Promise.all([
+      getCustomerOrdersAction(s.id, cust.customerId, 'id', cust.phone || undefined),
+      getProductsByStoreAction(s.id).catch(() => []),
+      getMyCustomerMessagesAction(s.id),
+      getCustomerProfileAction(s.id).catch(() => null),
+      recordCustomerVisitAction(s.id).catch(() => null),
+    ]);
+
+    setOrders(ords || []);
+    setStoreProducts(prods || []);
+
+    if (msgRes?.success) {
+      setMessages(msgRes.messages || []);
+      setUnreadMessagesCount(msgRes.unreadCount || 0);
+    }
+
+    if (profRes?.success && profRes.profile) {
+      setProfileMeta(profRes.profile);
+      setProfileName(profRes.profile.name || cust.name || '');
+      setProfilePhone(profRes.profile.phone || '');
+      setProfileEmail(profRes.profile.email || '');
+      setProfileAvatar(profRes.profile.avatarUrl || null);
+    }
+  };
+
   useEffect(() => {
     async function loadData() {
+      setLoading(true);
       const s = await getStoreBySlugAction(slug);
       if (!s) {
         router.push('/');
@@ -53,36 +158,25 @@ export default function CustomerAccountPage() {
 
       const cust = await getCurrentCustomerAction();
       if (!cust || cust.storeId !== s.id) {
-        // Not logged in or logged into a different store
-        router.push(`/store/${slug}`);
+        setCustomer(null);
+        setLoading(false);
         return;
       }
-      setCustomer(cust);
 
-      // Update visit activity timestamp + load orders & in-platform messages in parallel
-      const [ords, msgRes] = await Promise.all([
-        getCustomerOrdersAction(s.id, cust.customerId, 'id', cust.phone || undefined),
-        getMyCustomerMessagesAction(s.id),
-        recordCustomerVisitAction(s.id).catch(() => null),
-      ]);
-      setOrders(ords || []);
-      if (msgRes?.success) {
-        setMessages(msgRes.messages || []);
-        setUnreadMessagesCount(msgRes.unreadCount || 0);
-      }
-
+      await hydratePortalForCustomer(s, cust);
       setLoading(false);
     }
     loadData();
   }, [slug, router]);
 
   useEffect(() => {
-    const tab = searchParams.get('tab');
-    if (tab === 'settings') setActiveTab('settings');
-    else if (tab === 'library') setActiveTab('library');
-    else if (tab === 'messages') setActiveTab('messages');
-    else if (tab === 'orders' || tab === 'purchases') setActiveTab('orders');
-  }, [searchParams]);
+    if (tabParam) {
+      setActiveTab(normalizeTabParam(tabParam));
+    }
+    if (detailParam) {
+      setSelectedDigitalId(detailParam);
+    }
+  }, [tabParam, detailParam]);
 
   useEffect(() => {
     if (activeTab === 'messages' && store?.id && unreadMessagesCount > 0) {
@@ -92,9 +186,190 @@ export default function CustomerAccountPage() {
     }
   }, [activeTab, store?.id, unreadMessagesCount]);
 
+  // Parse store theme & scrollbar variables cleanly so portal matches merchant branding
+  const parsedThemeConfig = React.useMemo(() => {
+    if (!store?.themeConfig) return {};
+    try {
+      return typeof store.themeConfig === 'string' ? JSON.parse(store.themeConfig) : store.themeConfig;
+    } catch {
+      return {};
+    }
+  }, [store?.themeConfig]);
+
+  const primaryColor = parsedThemeConfig?.colors?.primary || store?.primaryColor || '#0d9488';
+  const secondaryColor = parsedThemeConfig?.colors?.secondary || '#0f172a';
+  const palette = React.useMemo(
+    () =>
+      resolveStorePalette(
+        { ...(parsedThemeConfig?.colors || {}), primary: primaryColor, secondary: secondaryColor },
+        primaryColor
+      ),
+    [parsedThemeConfig?.colors, primaryColor, secondaryColor]
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !store) return;
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--seen-scrollbar-thumb', palette.scrollbarThumb);
+    rootStyle.setProperty('--seen-scrollbar-thumb-hover', palette.scrollbarThumbHover);
+    rootStyle.setProperty('--seen-scrollbar-track', palette.scrollbarTrack);
+    return () => {
+      rootStyle.removeProperty('--seen-scrollbar-thumb');
+      rootStyle.removeProperty('--seen-scrollbar-thumb-hover');
+      rootStyle.removeProperty('--seen-scrollbar-track');
+    };
+  }, [store, palette]);
+
+  const isServiceStore = React.useMemo(() => {
+    return Boolean(
+      parsedThemeConfig?.storeType === 'SERVICE' ||
+        parsedThemeConfig?.presetId === 'service-expert' ||
+        (store?.category &&
+          (store.category.includes('استشارات') ||
+            store.category.includes('خدمات') ||
+            store.category.includes('محاماة') ||
+            store.category.includes('تدريب')))
+    );
+  }, [parsedThemeConfig, store?.category]);
+
+  const productById = React.useMemo(() => {
+    const map = new Map<string, any>();
+    (storeProducts || []).forEach((p: any) => {
+      if (p?.id) map.set(p.id, p);
+    });
+    return map;
+  }, [storeProducts]);
+
+  // Normalize all items once via shared portal classifier
+  const portalItems = React.useMemo<CustomerPortalOrderItem[]>(() => {
+    const list: CustomerPortalOrderItem[] = [];
+    (orders || []).forEach((o) => {
+      let orderItems: any[] = [];
+      try {
+        orderItems = typeof o.items === 'string' ? JSON.parse(o.items) : o.items || [];
+      } catch {
+        orderItems = [];
+      }
+      orderItems.forEach((it: any, idx: number) => {
+        const classified = classifyCustomerOrderItem(it, o, isServiceStore, productById);
+        list.push({
+          ...classified,
+          uniqueId: it?.productId ? `${o.id}-${it.productId}` : `${o.id}-${idx}`,
+        });
+      });
+    });
+    return list;
+  }, [orders, isServiceStore, productById]);
+
+  const digitalItems = React.useMemo(
+    () => portalItems.filter((it) => Boolean(it.digitalFileUrl)),
+    [portalItems]
+  );
+
+  const consultationItems = React.useMemo(
+    () => portalItems.filter((it) => it.kind === 'consultation'),
+    [portalItems]
+  );
+
+  const selectedDigitalItem = React.useMemo(() => {
+    if (!selectedDigitalId) return null;
+    return (
+      digitalItems.find(
+        (it) =>
+          it.uniqueId === selectedDigitalId ||
+          it.productId === selectedDigitalId ||
+          it.orderId === selectedDigitalId
+      ) || null
+    );
+  }, [digitalItems, selectedDigitalId]);
+
+  const handleSelectTab = (nextTab: PortalTab) => {
+    setActiveTab(nextTab);
+    if (nextTab !== 'library') {
+      setSelectedDigitalId(null);
+    }
+    setIsMobileSidebarOpen(false);
+  };
+
   const handleLogout = async () => {
     await logoutCustomerAction();
+    if (typeof window !== 'undefined' && store) {
+      try {
+        localStorage.removeItem(`seen_customer_${store.id}`);
+        localStorage.removeItem(`seen_customer_${slug}`);
+      } catch {}
+    }
     window.location.href = `/store/${slug}`;
+  };
+
+  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast.error('يرجى اختيار ملف صورة (PNG أو JPG)');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const MAX = 256;
+        let w = img.width;
+        let h = img.height;
+        if (w > h && w > MAX) {
+          h = Math.round((h * MAX) / w);
+          w = MAX;
+        } else if (h >= w && h > MAX) {
+          w = Math.round((w * MAX) / h);
+          h = MAX;
+        }
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/webp', 0.8);
+          setProfileAvatar(dataUrl);
+          setProfileMsg(null);
+        }
+      };
+      img.src = String(ev.target?.result || '');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!store?.id || isSavingProfile) return;
+    setProfileMsg(null);
+    setIsSavingProfile(true);
+    const res = await updateCustomerProfileAction(store.id, {
+      name: profileName,
+      phone: profilePhone,
+      email: !profileMeta?.email ? profileEmail : undefined,
+      avatarUrl: profileAvatar,
+    });
+    setIsSavingProfile(false);
+
+    if (res.success && res.customer) {
+      setCustomer(res.customer);
+      if (res.profile) {
+        setProfileMeta(res.profile);
+        setProfileAvatar(res.profile.avatarUrl ?? null);
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(`seen_customer_${store.id}`, JSON.stringify(res.customer));
+        } catch {}
+      }
+      setProfileMsg({ type: 'ok', text: 'تم حفظ بيانات ملفك الشخصي بنجاح ✨' });
+      toast.success('تم تحديث الملف الشخصي بنجاح ✅');
+    } else {
+      const errText = res.error || 'تعذر حفظ التغييرات';
+      setProfileMsg({ type: 'err', text: errText });
+      toast.error(errText);
+    }
   };
 
   const handleSendCustomerReply = async (e: React.FormEvent) => {
@@ -107,7 +382,7 @@ export default function CustomerAccountPage() {
       setMessages(res.messages);
       setReplyText('');
     } else {
-      alert(res.error || 'تعذر إرسال الرسالة');
+      toast.error(res.error || 'تعذر إرسال الرسالة');
     }
   };
 
@@ -115,7 +390,7 @@ export default function CustomerAccountPage() {
     e.preventDefault();
     setPassError('');
     setPassSuccess('');
-    
+
     if (newPassword !== confirmPassword) {
       setPassError('كلمات المرور الجديدة غير متطابقة');
       return;
@@ -134,344 +409,917 @@ export default function CustomerAccountPage() {
       setOldPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      toast.success('تم تحديث كلمة المرور بنجاح 🔒');
     } else {
       setPassError(res.error || 'حدث خطأ غير متوقع');
     }
   };
 
-  const isServiceStore = (() => {
-    if (!store?.themeConfig) return false;
-    try {
-      const cfg = typeof store.themeConfig === 'string' ? JSON.parse(store.themeConfig) : store.themeConfig;
-      return cfg?.storeType === 'SERVICE' || cfg?.presetId === 'service-expert';
-    } catch {
-      return false;
-    }
-  })();
-
-  // Extract all purchased items across orders for the Library tab
-  const purchasedItems = React.useMemo(() => {
-    const list: any[] = [];
-    (orders || []).forEach((o) => {
-      let orderItems: any[] = [];
-      try {
-        orderItems = typeof o.items === 'string' ? JSON.parse(o.items) : (o.items || []);
-      } catch {
-        orderItems = [];
-      }
-
-      orderItems.forEach((it: any, idx: number) => {
-        const isFree = Number(o.total) === 0 || Number(it.price) === 0;
-        const canDownload = Boolean(
-          it.digitalFileUrl &&
-          (isFree || it.digitalFileAccess === 'instant' || o.status === 'delivered' || o.status === 'processing' || o.paymentProofStatus === 'verified')
-        );
-
-        list.push({
-          uniqueId: `${o.id}-${idx}`,
-          orderId: o.id,
-          orderNumber: o.orderNumber,
-          orderDate: o.createdAt,
-          orderStatus: o.status,
-          name: it.productName || it.name || (isServiceStore ? 'خدمة واستشارة' : 'منتج رقمي'),
-          image: it.productImage || it.image,
-          price: Number(it.price) || 0,
-          quantity: it.quantity || 1,
-          variantName: it.variantName,
-          isFree,
-          digitalFileUrl: it.digitalFileUrl,
-          digitalFileName: it.digitalFileName,
-          canDownload,
-        });
-      });
-    });
-    return list;
-  }, [orders, isServiceStore]);
-
-  if (loading || !store || !customer) {
+  if (loading || !store) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50 dark:bg-slateDark-950">
-        <div className="w-8 h-8 border-4 border-brand-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-8 h-8 border-4 border-teal-500 border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
 
-  const activeCurrency = typeof window !== 'undefined' ? (localStorage.getItem('preferred_currency') || store.baseCurrency) : store.baseCurrency;
+  // Unauthenticated / Signed-Out Portal Gate
+  if (!customer) {
+    return (
+      <div
+        className="min-h-screen flex items-center justify-center p-4"
+        style={{ backgroundColor: palette.background, color: palette.textMain }}
+      >
+        <div
+          className="w-full max-w-md rounded-3xl p-8 border text-center space-y-6 shadow-xl"
+          style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+        >
+          <div className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center text-white shadow-lg" style={{ backgroundColor: primaryColor }}>
+            <User className="w-8 h-8" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl font-black">بوابة العميل — {store.name}</h1>
+            <p className="text-xs leading-relaxed" style={{ color: palette.textMuted }}>
+              سجّل دخولك أو أنشئ حساباً مجانياً للوصول إلى ملفاتك الرقمية، استشاراتك، وسجل طلباتك في أي وقت.
+            </p>
+          </div>
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => setIsAuthModalOpen(true)}
+              className="w-full py-3 rounded-2xl text-white font-bold text-sm shadow-md transition-opacity hover:opacity-95"
+              style={{ backgroundColor: primaryColor }}
+            >
+              تسجيل الدخول / إنشاء حساب
+            </button>
+            <Link
+              href={`/store/${slug}`}
+              className="w-full py-3 rounded-2xl border font-bold text-sm flex items-center justify-center gap-2 transition-opacity hover:opacity-80"
+              style={{ borderColor: palette.border, color: palette.textMain }}
+            >
+              <Globe className="w-4 h-4" />
+              <span>العودة لتصفح المنصة</span>
+            </Link>
+          </div>
+        </div>
+
+        <CustomerAuthModal
+          storeId={store.id}
+          isOpen={isAuthModalOpen}
+          defaultMode="login"
+          onClose={() => setIsAuthModalOpen(false)}
+          onSuccess={async (authenticatedCustomer) => {
+            setIsAuthModalOpen(false);
+            const cust = authenticatedCustomer || (await getCurrentCustomerAction());
+            if (cust && cust.storeId === store.id) {
+              setLoading(true);
+              await hydratePortalForCustomer(store, cust);
+              setLoading(false);
+            }
+          }}
+        />
+      </div>
+    );
+  }
+
+  const activeCurrency =
+    typeof window !== 'undefined'
+      ? localStorage.getItem('preferred_currency') || store.baseCurrency
+      : store.baseCurrency;
+
+  const fontFamily = parsedThemeConfig?.typography?.fontFamily || 'Tajawal';
+  const providerTitle = parsedThemeConfig?.professionalTitle || store.category || '';
+  const providerBio = parsedThemeConfig?.providerBio || store.description || '';
+
+  const navItems: Array<{
+    id: PortalTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }> = [
+    { id: 'overview', label: 'لوحة التحكم', icon: LayoutDashboard },
+    { id: 'consultations', label: isServiceStore ? 'استشاراتي وحجوزاتي' : 'خدماتي وحجوزاتي', icon: CalendarCheck, badge: consultationItems.length || undefined },
+    { id: 'library', label: 'ملفاتي الرقمية', icon: FolderDown, badge: digitalItems.length || undefined },
+    { id: 'orders', label: 'طلباتي', icon: ShoppingBag, badge: orders.length || undefined },
+    { id: 'messages', label: 'الرسائل والتواصل', icon: MessageSquare, badge: unreadMessagesCount || undefined },
+    { id: 'settings', label: 'الملف الشخصي', icon: UserCog },
+  ];
+
+  const activeTabLabel =
+    activeTab === 'library' && selectedDigitalItem
+      ? selectedDigitalItem.name
+      : navItems.find((n) => n.id === activeTab)?.label || 'لوحة التحكم';
+
+  const getOrderStatusBadge = (status: string) => {
+    if (status === 'delivered') {
+      return {
+        label: isServiceStore ? 'مكتمل ✅' : 'مكتمل ✅',
+        className: 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30',
+      };
+    }
+    if (status === 'shipped') {
+      return {
+        label: isServiceStore ? 'قيد المتابعة ⚡' : 'مشحون 🚚',
+        className: 'bg-sky-500/15 text-sky-500 border border-sky-500/30',
+      };
+    }
+    if (status === 'cancelled') {
+      return {
+        label: 'ملغي',
+        className: 'bg-rose-500/15 text-rose-500 border border-rose-500/30',
+      };
+    }
+    return {
+      label: status === 'processing' ? 'قيد المراجعة ⏳' : 'متاح / نشط ✨',
+      className: 'bg-amber-500/15 text-amber-500 border border-amber-500/30',
+    };
+  };
+
+  const renderSidebarContent = () => (
+    <div className="flex flex-col h-full justify-between p-4 select-none">
+      <div className="space-y-6">
+        {/* Store Identity */}
+        <div className="flex items-center justify-between gap-3 px-2 pt-1">
+          <Link href={`/store/${slug}`} className="flex items-center gap-2.5 min-w-0">
+            {store.logo ? (
+              <img
+                src={store.logo}
+                alt={store.name}
+                className="w-10 h-10 rounded-xl object-cover border shrink-0"
+                style={{ borderColor: palette.border }}
+              />
+            ) : (
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-black text-base shrink-0 shadow-sm"
+                style={{ backgroundColor: primaryColor }}
+              >
+                {store.name?.charAt(0) || 'س'}
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="font-black text-sm truncate" style={{ color: palette.textMain }}>
+                {store.name}
+              </div>
+              <div className="text-[11px] truncate" style={{ color: palette.textMuted }}>
+                حساب العميل الشخصي
+              </div>
+            </div>
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => setIsMobileSidebarOpen(false)}
+            className="lg:hidden p-1.5 rounded-lg hover:opacity-80"
+            style={{ color: palette.textMuted }}
+            aria-label="إغلاق القائمة"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Navigation Links */}
+        <nav className="space-y-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectTab(item.id)}
+                className="w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all text-right"
+                style={
+                  isActive
+                    ? {
+                        backgroundColor: `${primaryColor}18`,
+                        color: primaryColor,
+                        borderRight: `3px solid ${primaryColor}`,
+                      }
+                    : {
+                        color: palette.textMuted,
+                      }
+                }
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge !== undefined && item.badge > 0 && (
+                  <span
+                    className="text-[10px] font-black px-2 py-0.5 rounded-full shrink-0"
+                    style={
+                      item.id === 'messages'
+                        ? { backgroundColor: '#ef4444', color: '#ffffff' }
+                        : { backgroundColor: palette.surfaceAlt, color: isActive ? primaryColor : palette.textMuted }
+                    }
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Bottom Storefront & Logout Links */}
+      <div className="pt-4 border-t space-y-1.5" style={{ borderColor: palette.border }}>
+        <Link
+          href={`/store/${slug}`}
+          className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-opacity hover:opacity-85"
+          style={{ color: palette.textMain }}
+        >
+          <Globe className="w-4 h-4 shrink-0" style={{ color: primaryColor }} />
+          <span>{isServiceStore ? 'موقع المنصة الرئيسي' : 'موقع المتجر الرئيسي'}</span>
+        </Link>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-rose-500 hover:bg-rose-500/10 transition-colors text-right"
+        >
+          <LogOut className="w-4 h-4 shrink-0" />
+          <span>تسجيل الخروج</span>
+        </button>
+      </div>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slateDark-950 font-sans text-slate-900 dark:text-slate-100 pb-20">
-      
-      {/* Header */}
-      <header className="bg-white dark:bg-slateDark-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-40">
-        <div className="max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-brand-50 dark:bg-brand-900/30 flex items-center justify-center">
-              <User className="w-5 h-5 text-brand-600 dark:text-brand-400" />
-            </div>
-            <div>
-              <h1 className="font-black text-sm sm:text-base">حسابي</h1>
-              <p className="text-xs text-slate-500">{store.name}</p>
+    <div
+      className="min-h-screen flex transition-colors"
+      style={{
+        fontFamily,
+        backgroundColor: palette.background,
+        color: palette.textMain,
+      }}
+    >
+      {/* Desktop Sticky Right Sidebar */}
+      <aside
+        className="hidden lg:block w-64 xl:w-72 shrink-0 border-l sticky top-0 h-screen overflow-y-auto"
+        style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+      >
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Slide-Over Sidebar */}
+      {isMobileSidebarOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
+            onClick={() => setIsMobileSidebarOpen(false)}
+          />
+          <aside
+            className="relative w-72 max-w-[85vw] h-full overflow-y-auto border-l shadow-2xl z-10"
+            style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+          >
+            {renderSidebarContent()}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Portal Header */}
+        <header
+          className="sticky top-0 z-30 h-16 border-b backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-3"
+          style={{ backgroundColor: palette.headerBg, borderColor: palette.border }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(true)}
+              className="lg:hidden p-2 rounded-xl border"
+              style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+              aria-label="فتح القائمة"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="font-black text-sm sm:text-base truncate">{activeTabLabel}</h1>
+              <p className="text-[11px] truncate hidden sm:block" style={{ color: palette.textMuted }}>
+                {store.name} • بوابة حسابك الشخصي
+              </p>
             </div>
           </div>
 
-          <Link href={`/store/${slug}`} className="flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
-            <span>العودة {isServiceStore ? 'للبروفايل' : 'للمتجر'}</span>
-            <ArrowLeft className="w-4 h-4" />
-          </Link>
-        </div>
-      </header>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleSelectTab('messages')}
+              className="relative p-2 rounded-xl border transition-opacity hover:opacity-80"
+              style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+              title="الرسائل"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadMessagesCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">
+                  {unreadMessagesCount}
+                </span>
+              )}
+            </button>
 
-      <main className="max-w-4xl mx-auto px-4 py-8 space-y-6">
-        
-        {/* Profile Card */}
-        <div className="bg-white dark:bg-slateDark-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-white flex items-center justify-center text-2xl font-black shadow-lg">
-              {customer.name?.charAt(0) || 'U'}
-            </div>
-            <div>
-              <h2 className="text-xl font-black">{customer.name}</h2>
-              <p className="text-sm text-slate-500 mt-1" dir="ltr">{customer.phone || customer.email}</p>
-            </div>
+            <button
+              type="button"
+              onClick={() => handleSelectTab('settings')}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-full border transition-opacity hover:opacity-90"
+              style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+              title="الملف الشخصي"
+            >
+              {profileAvatar ? (
+                <img src={profileAvatar} alt={customer.name} className="w-6 h-6 rounded-full object-cover" />
+              ) : (
+                <span
+                  className="w-6 h-6 rounded-full text-white text-[11px] font-black flex items-center justify-center"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  {(customer.name || 'ع').charAt(0)}
+                </span>
+              )}
+              <span className="hidden sm:inline text-xs font-bold max-w-[110px] truncate">{customer.name}</span>
+            </button>
           </div>
-          <button 
-            onClick={handleLogout}
-            className="px-4 py-2 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 font-bold text-sm rounded-xl hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors flex items-center gap-2"
-          >
-            <LogOut className="w-4 h-4" />
-            تسجيل خروج
-          </button>
-        </div>
+        </header>
 
-        {/* 3 Tabs Navigation */}
-        <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 px-2 overflow-x-auto scrollbar-none">
-          {/* Tab 1: Orders / Bookings */}
-          <button
-            onClick={() => setActiveTab('orders')}
-            className={`flex items-center gap-2 px-4 py-3 font-bold text-sm transition-colors border-b-2 whitespace-nowrap ${
-              activeTab === 'orders' ? 'border-brand-600 text-brand-600' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            {isServiceStore ? <Briefcase className="w-4 h-4 text-teal-600" /> : <ShoppingBag className="w-4 h-4" />}
-            <span>{isServiceStore ? 'سجل الحجوزات والطلبات 📋' : 'سجل طلباتي'}</span>
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold">
-              {orders.length}
-            </span>
-          </button>
+        {/* Main Workspace */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
+          {/* ==================== TAB: OVERVIEW ==================== */}
+          {activeTab === 'overview' && (
+            <div className="space-y-6">
+              <div
+                className="rounded-3xl p-6 border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                style={{
+                  backgroundColor: palette.surface,
+                  borderColor: palette.border,
+                  backgroundImage: `linear-gradient(135deg, ${primaryColor}12, transparent)`,
+                }}
+              >
+                <div className="flex items-center gap-4">
+                  {profileAvatar ? (
+                    <img
+                      src={profileAvatar}
+                      alt={customer.name}
+                      className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border shadow-sm"
+                      style={{ borderColor: palette.border }}
+                    />
+                  ) : (
+                    <div
+                      className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl text-white flex items-center justify-center text-2xl font-black shadow-md shrink-0"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      {(customer.name || 'ع').charAt(0)}
+                    </div>
+                  )}
+                  <div>
+                    <h2 className="text-lg sm:text-xl font-black">مرحباً {customer.name} 👋</h2>
+                    <p className="text-xs mt-1" style={{ color: palette.textMuted }}>
+                      من هنا يمكنك إدارة ملفاتك الرقمية، متابعة حجوزاتك وطلباتك، وتحديث بيانات ملفك الشخصي.
+                    </p>
+                  </div>
+                </div>
 
-          {/* Tab 2: My Products & Services Library */}
-          <button
-            onClick={() => setActiveTab('library')}
-            className={`flex items-center gap-2 px-4 py-3 font-bold text-sm transition-colors border-b-2 whitespace-nowrap ${
-              activeTab === 'library' ? 'border-brand-600 text-brand-600' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-amber-500" />
-            <span>منتجاتي وخدماتي 📦</span>
-            {purchasedItems.length > 0 && (
-              <span className="text-[11px] px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-bold border border-teal-200 dark:border-teal-800">
-                {purchasedItems.length}
-              </span>
-            )}
-          </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTab('library')}
+                    className="px-4 py-2.5 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-opacity hover:opacity-95"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    <FolderDown className="w-4 h-4" />
+                    <span>ملفاتي الرقمية ({digitalItems.length})</span>
+                  </button>
+                  <Link
+                    href={`/store/${slug}`}
+                    className="px-4 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-opacity hover:opacity-80"
+                    style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>تصفح المنصة</span>
+                  </Link>
+                </div>
+              </div>
 
-          {/* Tab 3: Messages */}
-          <button
-            onClick={() => setActiveTab('messages')}
-            className={`flex items-center gap-2 px-4 py-3 font-bold text-sm transition-colors border-b-2 whitespace-nowrap ${
-              activeTab === 'messages' ? 'border-brand-600 text-brand-600' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <MessageSquare className="w-4 h-4 text-sky-500" />
-            <span>الرسائل والتواصل 💬</span>
-            {unreadMessagesCount > 0 && (
-              <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose-500 text-white font-black">
-                {unreadMessagesCount}
-              </span>
-            )}
-          </button>
+              {/* Quick Summary Stat Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                {[
+                  { tab: 'library' as PortalTab, label: 'ملفاتي الرقمية', count: digitalItems.length, icon: FolderDown, accent: '#10b981' },
+                  { tab: 'consultations' as PortalTab, label: 'استشاراتي وحجوزاتي', count: consultationItems.length, icon: CalendarCheck, accent: primaryColor },
+                  { tab: 'orders' as PortalTab, label: 'إجمالي طلباتي', count: orders.length, icon: ShoppingBag, accent: '#3b82f6' },
+                  { tab: 'messages' as PortalTab, label: 'الرسائل والتواصل', count: messages.length, icon: MessageSquare, accent: '#f59e0b' },
+                ].map((stat) => {
+                  const StatIcon = stat.icon;
+                  return (
+                    <button
+                      key={stat.tab}
+                      type="button"
+                      onClick={() => handleSelectTab(stat.tab)}
+                      className="rounded-2xl p-4 sm:p-5 border text-right transition-all hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between gap-3"
+                      style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="text-[11px] sm:text-xs font-bold truncate" style={{ color: palette.textMuted }}>
+                          {stat.label}
+                        </div>
+                        <div className="text-2xl font-black">{stat.count}</div>
+                      </div>
+                      <div
+                        className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: `${stat.accent}18`, color: stat.accent }}
+                      >
+                        <StatIcon className="w-5 h-5" />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
 
-          {/* Tab 4: Account Settings */}
-          <button
-            onClick={() => setActiveTab('settings')}
-            className={`flex items-center gap-2 px-4 py-3 font-bold text-sm transition-colors border-b-2 whitespace-nowrap ${
-              activeTab === 'settings' ? 'border-brand-600 text-brand-600' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-            <span>إعدادات الحساب</span>
-          </button>
-        </div>
-
-        {/* Tab Content */}
-        <div className="bg-white dark:bg-slateDark-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-sm">
-          
-          {/* TAB 1: ORDERS & BOOKINGS */}
-          {activeTab === 'orders' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between mb-6">
-                <div>
-                  <h3 className="font-black text-lg">
-                    {isServiceStore ? 'سجل الخدمات والاستشارات المحجوزة 📅' : 'سجل طلباتي'}
+              {/* Latest Unlocked Files Quick Preview */}
+              <div
+                className="rounded-3xl p-5 sm:p-6 border space-y-4"
+                style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="font-black text-sm sm:text-base flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-500" />
+                    <span>أحدث الملفات الرقمية</span>
                   </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    متابعة حالة الحجوزات والطلبات وتفاصيل الفواتير
+                  {digitalItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab('library')}
+                      className="text-xs font-bold hover:underline"
+                      style={{ color: primaryColor }}
+                    >
+                      عرض الكل ←
+                    </button>
+                  )}
+                </div>
+
+                {digitalItems.length === 0 ? (
+                  <div
+                    className="rounded-2xl p-6 border border-dashed text-center space-y-2"
+                    style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                  >
+                    <p className="text-xs font-bold">لم تكتسب ملفات رقمية بعد</p>
+                    <Link href={`/store/${slug}`} className="inline-block text-xs font-bold hover:underline" style={{ color: primaryColor }}>
+                      تصفح المنتجات والملفات المجانية والمدفوعة ←
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {digitalItems.slice(0, 3).map((item) => (
+                      <div
+                        key={item.uniqueId}
+                        className="rounded-2xl border p-3.5 flex flex-col justify-between gap-3"
+                        style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                      >
+                        <div className="flex items-center gap-3">
+                          {item.image ? (
+                            <img src={item.image} alt={item.name} className="w-12 h-12 rounded-xl object-cover shrink-0" />
+                          ) : (
+                            <div
+                              className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: `${primaryColor}18`, color: primaryColor }}
+                            >
+                              <FileText className="w-5 h-5" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-bold text-xs truncate">{item.name}</div>
+                            <div className="text-[10px] mt-0.5" style={{ color: palette.textMuted }}>
+                              {getDigitalFileBadge(item.digitalFileName, item.digitalFileUrl)} • {item.isFree ? 'مجاني' : formatCurrency(convertCurrency(item.price, store.baseCurrency, activeCurrency), activeCurrency)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('library');
+                            setSelectedDigitalId(item.uniqueId);
+                          }}
+                          className="w-full py-2 rounded-xl border text-xs font-bold transition-opacity hover:opacity-85"
+                          style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+                        >
+                          عرض الملفات
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ==================== TAB: DIGITAL LIBRARY (LIST & DETAILS) ==================== */}
+          {activeTab === 'library' && !selectedDigitalItem && (
+            <div
+              className="rounded-3xl p-5 sm:p-6 border space-y-6"
+              style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+            >
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <h2 className="font-black text-lg flex items-center gap-2">
+                    <FolderDown className="w-5 h-5" style={{ color: primaryColor }} />
+                    <span>ملفاتي الرقمية</span>
+                  </h2>
+                  <p className="text-xs mt-1" style={{ color: palette.textMuted }}>
+                    المنتجات الرقمية والكتب والحقائب التدريبية التي حصلت عليها. افتح أي منتج لاستعراض وتحميل ملفاته.
                   </p>
                 </div>
-                <span className="text-xs text-slate-400 font-bold bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-full">
-                  {orders.length} {isServiceStore ? 'خدمة مسجلة' : 'طلب'}
+                <span
+                  className="text-xs font-bold px-3 py-1 rounded-full border"
+                  style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt, color: palette.textMuted }}
+                >
+                  {digitalItems.length} منتج رقمي
                 </span>
               </div>
 
-              {orders.length === 0 ? (
-                <div className="text-center py-12 text-slate-500 bg-slate-50 dark:bg-slate-900/50 rounded-2xl">
-                  {isServiceStore ? (
-                    <Briefcase className="w-12 h-12 mx-auto mb-3 opacity-20 text-teal-600" />
-                  ) : (
-                    <Package className="w-12 h-12 mx-auto mb-3 opacity-20" />
-                  )}
-                  <p className="font-bold">
-                    {isServiceStore ? 'لا توجد خدمات أو استشارات محجوزة حالياً' : 'لا توجد طلبات سابقة'}
+              {digitalItems.length === 0 ? (
+                <div
+                  className="text-center py-16 rounded-2xl border border-dashed space-y-3"
+                  style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                >
+                  <BookOpen className="w-12 h-12 mx-auto opacity-30" style={{ color: primaryColor }} />
+                  <p className="font-bold text-base">لا توجد ملفات رقمية في مكتبتك حالياً</p>
+                  <p className="text-xs max-w-sm mx-auto" style={{ color: palette.textMuted }}>
+                    عند طلب أو تحميل أي كتاب أو منتج رقمي من المنصة سيظهر هنا فوراً مع روابط التحميل المباشرة.
                   </p>
-                  <p className="text-xs mt-1">
-                    {isServiceStore ? 'لم تقم بحجز أو طلب أي خدمة مهنية من هذه المنصة بعد.' : 'لم تقم بإجراء أي طلب من هذا المتجر بعد.'}
-                  </p>
-                  <Link 
-                    href={`/store/${slug}`} 
-                    className="inline-block mt-4 text-brand-600 font-bold text-sm hover:underline"
+                  <Link
+                    href={`/store/${slug}`}
+                    className="inline-flex items-center gap-2 mt-2 px-5 py-2.5 text-white font-bold text-xs rounded-xl shadow-sm"
+                    style={{ backgroundColor: primaryColor }}
                   >
-                    {isServiceStore ? 'استعراض الخدمات المتاحة ←' : 'تصفح المنتجات ←'}
+                    <span>استكشاف المنتجات الرقمية ←</span>
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {digitalItems.map((item) => (
+                    <div
+                      key={item.uniqueId}
+                      className="rounded-2xl border overflow-hidden flex flex-col justify-between transition-all hover:shadow-md"
+                      style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                    >
+                      <div>
+                        <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-900">
+                          {item.image ? (
+                            <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <div
+                              className="w-full h-full flex items-center justify-center"
+                              style={{ background: `linear-gradient(135deg, ${primaryColor}30, ${secondaryColor}40)` }}
+                            >
+                              <FileText className="w-10 h-10 text-white/80" />
+                            </div>
+                          )}
+                          <span
+                            className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-[10px] font-black text-white shadow-sm backdrop-blur-md"
+                            style={{ backgroundColor: item.isFree ? '#10b981' : primaryColor }}
+                          >
+                            {item.isFree
+                              ? 'مجاني'
+                              : formatCurrency(convertCurrency(item.price, store.baseCurrency, activeCurrency), activeCurrency)}
+                          </span>
+                        </div>
+
+                        <div className="p-4 space-y-2">
+                          <h3 className="font-black text-sm line-clamp-2">{item.name}</h3>
+                          <div className="flex items-center gap-1.5 text-[11px]" style={{ color: palette.textMuted }}>
+                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                            <span>ملف واحد • {getDigitalFileBadge(item.digitalFileName, item.digitalFileUrl)}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="px-4 pb-4 pt-1 flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDigitalId(item.uniqueId)}
+                          className="flex-1 py-2.5 px-3 rounded-xl border font-bold text-xs transition-all hover:opacity-90"
+                          style={{ borderColor: palette.border, backgroundColor: palette.surface, color: palette.textMain }}
+                        >
+                          عرض الملفات
+                        </button>
+                        {item.canDownload && item.digitalFileUrl && (
+                          <a
+                            href={item.digitalFileUrl}
+                            download={item.digitalFileName || 'ملف_رقمي'}
+                            target={String(item.digitalFileUrl).startsWith('/') ? undefined : '_blank'}
+                            rel="noopener noreferrer"
+                            className="p-2.5 rounded-xl text-white transition-opacity hover:opacity-90"
+                            style={{ backgroundColor: primaryColor }}
+                            title="تحميل مباشر"
+                          >
+                            <Download className="w-4 h-4" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ==================== TAB: DIGITAL ITEM DETAILS VIEW (Screenshot 5 Match) ==================== */}
+          {activeTab === 'library' && selectedDigitalItem && (
+            <div className="space-y-5">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDigitalId(null)}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border transition-opacity hover:opacity-80"
+                  style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span>ملفاتي</span>
+                </button>
+                <span className="text-xs font-mono" style={{ color: palette.textMuted }}>
+                  طلب {selectedDigitalItem.orderNumber?.startsWith('#') ? selectedDigitalItem.orderNumber : `#${selectedDigitalItem.orderNumber}`}
+                </span>
+              </div>
+
+              <h2 className="text-xl sm:text-2xl font-black">{selectedDigitalItem.name}</h2>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Right/Main 8 Cols: Attachments + Description */}
+                <div className="lg:col-span-8 space-y-5">
+                  <div
+                    className="rounded-3xl p-5 sm:p-6 border space-y-4"
+                    style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+                  >
+                    <div>
+                      <h3 className="font-black text-base">ملفات المنتج</h3>
+                      <p className="text-xs mt-0.5" style={{ color: palette.textMuted }}>
+                        الملفات المتاحة للتحميل المباشر ضمن هذا المنتج.
+                      </p>
+                    </div>
+
+                    <div
+                      className="p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: `${primaryColor}18`, color: primaryColor }}
+                        >
+                          <FileText className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-xs sm:text-sm truncate">
+                            {selectedDigitalItem.digitalFileName || selectedDigitalItem.name}
+                          </div>
+                          <div className="text-[11px] font-mono mt-0.5" style={{ color: palette.textMuted }}>
+                            {getDigitalFileBadge(selectedDigitalItem.digitalFileName, selectedDigitalItem.digitalFileUrl)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {selectedDigitalItem.canDownload && selectedDigitalItem.digitalFileUrl ? (
+                        <a
+                          href={selectedDigitalItem.digitalFileUrl}
+                          download={selectedDigitalItem.digitalFileName || 'ملف_المنتج'}
+                          target={String(selectedDigitalItem.digitalFileUrl).startsWith('/') ? undefined : '_blank'}
+                          rel="noopener noreferrer"
+                          className="px-5 py-2.5 rounded-xl text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 shrink-0"
+                          style={{ backgroundColor: primaryColor }}
+                        >
+                          <Download className="w-4 h-4" />
+                          <span>تحميل</span>
+                        </a>
+                      ) : (
+                        <div className="text-[11px] text-amber-600 dark:text-amber-300 bg-amber-500/10 px-3 py-2 rounded-xl border border-amber-500/25 flex items-center gap-1.5 font-bold">
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          <span>بانتظار تأكيد الدفع لتفعيل التحميل</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Product Description Card */}
+                  <div
+                    className="rounded-3xl p-5 sm:p-6 border space-y-3"
+                    style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+                  >
+                    <h3 className="font-black text-base">وصف المنتج</h3>
+                    <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-line" style={{ color: palette.textMuted }}>
+                      {selectedDigitalItem.description ||
+                        `منتج رقمي متاح داخل حسابك في ${store.name}. يمكنك تحميل الملف في أي وقت والرجوع إليه من مكتبة ملفاتك الرقمية.`}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Left 4 Cols: Cover Card + Provider Info */}
+                <div className="lg:col-span-4 space-y-5">
+                  <div
+                    className="rounded-3xl border overflow-hidden"
+                    style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+                  >
+                    <div className="relative aspect-video w-full bg-slate-900">
+                      {selectedDigitalItem.image ? (
+                        <img
+                          src={selectedDigitalItem.image}
+                          alt={selectedDigitalItem.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div
+                          className="w-full h-full flex items-center justify-center"
+                          style={{ background: `linear-gradient(135deg, ${primaryColor}30, ${secondaryColor}40)` }}
+                        >
+                          <FileText className="w-10 h-10 text-white/80" />
+                        </div>
+                      )}
+                      <span
+                        className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-[10px] font-black text-white shadow-sm"
+                        style={{ backgroundColor: selectedDigitalItem.isFree ? '#10b981' : primaryColor }}
+                      >
+                        {selectedDigitalItem.isFree
+                          ? 'مجاني'
+                          : formatCurrency(convertCurrency(selectedDigitalItem.price, store.baseCurrency, activeCurrency), activeCurrency)}
+                      </span>
+                    </div>
+                    <div className="p-4 space-y-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: palette.textMuted }}>عدد الملفات</span>
+                        <span className="font-black">1</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: palette.textMuted }}>تاريخ الاقتناء</span>
+                        <span className="font-bold">
+                          {new Date(selectedDigitalItem.orderDate).toLocaleDateString('ar-EG')}
+                        </span>
+                      </div>
+                      <Link
+                        href={`/store/${slug}/track/${selectedDigitalItem.orderId}`}
+                        className="w-full py-2.5 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-opacity hover:opacity-80"
+                        style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>تفاصيل الطلب والفاتورة</span>
+                      </Link>
+                    </div>
+                  </div>
+
+                  {/* About Provider / Store */}
+                  <div
+                    className="rounded-3xl p-5 border space-y-3"
+                    style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+                  >
+                    <h3 className="font-black text-sm">{isServiceStore ? 'عن مقدم الخدمة' : 'عن المتجر'}</h3>
+                    <div className="flex items-center gap-3">
+                      {store.logo ? (
+                        <img
+                          src={store.logo}
+                          alt={store.name}
+                          className="w-10 h-10 rounded-xl object-cover border shrink-0"
+                          style={{ borderColor: palette.border }}
+                        />
+                      ) : (
+                        <div
+                          className="w-10 h-10 rounded-xl text-white flex items-center justify-center font-black shrink-0"
+                          style={{ backgroundColor: primaryColor }}
+                        >
+                          {store.name?.charAt(0) || 'س'}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm truncate">{store.name}</div>
+                        {providerTitle && (
+                          <div className="text-[11px] truncate" style={{ color: palette.textMuted }}>
+                            {providerTitle}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    {providerBio && (
+                      <p className="text-xs leading-relaxed line-clamp-4" style={{ color: palette.textMuted }}>
+                        {providerBio}
+                      </p>
+                    )}
+                    <Link
+                      href={`/store/${slug}`}
+                      className="inline-block text-xs font-bold hover:underline"
+                      style={{ color: primaryColor }}
+                    >
+                      عرض المزيد من المنصة ←
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==================== TAB: CONSULTATIONS & SERVICES ==================== */}
+          {activeTab === 'consultations' && (
+            <div
+              className="rounded-3xl p-5 sm:p-6 border space-y-6"
+              style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+            >
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <h2 className="font-black text-lg flex items-center gap-2">
+                    <CalendarCheck className="w-5 h-5" style={{ color: primaryColor }} />
+                    <span>{isServiceStore ? 'استشاراتي وحجوزاتي' : 'خدماتي وحجوزاتي'}</span>
+                  </h2>
+                  <p className="text-xs mt-1" style={{ color: palette.textMuted }}>
+                    الاستشارات والخدمات المهنية التي اشتركت بها أو حجزتها داخل المنصة ومتابعة تنفيذها.
+                  </p>
+                </div>
+                <span
+                  className="text-xs font-bold px-3 py-1 rounded-full border"
+                  style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt, color: palette.textMuted }}
+                >
+                  {consultationItems.length} حجز
+                </span>
+              </div>
+
+              {consultationItems.length === 0 ? (
+                <div
+                  className="text-center py-16 rounded-2xl border border-dashed space-y-3"
+                  style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                >
+                  <Briefcase className="w-12 h-12 mx-auto opacity-30" style={{ color: primaryColor }} />
+                  <p className="font-bold text-base">لا توجد استشارات أو حجوزات بعد</p>
+                  <p className="text-xs max-w-sm mx-auto" style={{ color: palette.textMuted }}>
+                    تظهر هنا جميع الاستشارات والجلسات التدريبية والخدمات المهنية فور حجزها من المنصة.
+                  </p>
+                  <Link
+                    href={`/store/${slug}`}
+                    className="inline-flex items-center gap-2 mt-2 px-5 py-2.5 text-white font-bold text-xs rounded-xl shadow-sm"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    <span>استعراض الخدمات المتاحة ←</span>
                   </Link>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {orders.map((o) => {
-                    const tConverted = convertCurrency(o.total, store.baseCurrency, activeCurrency);
-                    
-                    const statusLabel = (() => {
-                      if (o.status === 'delivered') return isServiceStore ? 'مكتملة ومسلّمة ✅' : 'مكتمل';
-                      if (o.status === 'shipped') return isServiceStore ? 'قيد التنفيذ والمتابعة ⚡' : 'مشحون';
-                      if (o.status === 'processing') return isServiceStore ? 'قيد المراجعة والتأكيد ⏳' : 'قيد المعالجة';
-                      return isServiceStore ? 'طلب جديد قيد التدقيق 📋' : 'قيد الانتظار';
-                    })();
-
-                    const statusColor = (() => {
-                      if (o.status === 'delivered') return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800';
-                      if (o.status === 'shipped') return 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400 border border-blue-200 dark:border-blue-800';
-                      return 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400 border border-amber-200 dark:border-amber-800';
-                    })();
-
-                    let orderItems: any[] = [];
-                    try {
-                      orderItems = typeof o.items === 'string' ? JSON.parse(o.items) : (o.items || []);
-                    } catch {
-                      orderItems = [];
-                    }
-
-                    const downloadableItem = orderItems.find((it: any) => {
-                      const isFree = Number(o.total) === 0 || Number(it.price) === 0;
-                      return Boolean(
-                        it.digitalFileUrl &&
-                        (isFree || it.digitalFileAccess === 'instant' || o.status === 'delivered' || o.status === 'processing' || o.paymentProofStatus === 'verified')
-                      );
-                    });
-
+                  {consultationItems.map((item) => {
+                    const statusBadge = getOrderStatusBadge(item.orderStatus);
+                    const waUrl = formatWhatsAppUrl(
+                      store.whatsapp || store.phone,
+                      `مرحباً ${store.name}، أود الاستفسار بخصوص حجزي (${item.orderNumber}) - ${item.name}`
+                    );
                     return (
-                      <div key={o.id} className="border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col justify-between gap-4 bg-white dark:bg-slate-850 shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition-all">
-                        
-                        {/* Header: Order Number & Status */}
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <p className="font-black text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
-                              {isServiceStore && <Briefcase className="w-3.5 h-3.5 text-teal-600" />}
-                              <span>{isServiceStore ? 'حجز خدمة رقم' : 'طلب رقم'} {o.orderNumber?.startsWith('#') ? o.orderNumber : `#${o.orderNumber}`}</span>
-                            </p>
-                            <p className="text-xs text-slate-500 mt-1">{new Date(o.createdAt).toLocaleDateString('ar-EG')}</p>
+                      <div
+                        key={item.uniqueId}
+                        className="rounded-2xl border p-4 space-y-4"
+                        style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {item.image ? (
+                              <img src={item.image} alt={item.name} className="w-12 h-12 rounded-xl object-cover shrink-0" />
+                            ) : (
+                              <div
+                                className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
+                                style={{ backgroundColor: `${primaryColor}18`, color: primaryColor }}
+                              >
+                                <Briefcase className="w-5 h-5" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-black text-sm truncate">{item.name}</div>
+                              <div className="text-[11px] mt-0.5" style={{ color: palette.textMuted }}>
+                                {item.orderNumber?.startsWith('#') ? item.orderNumber : `#${item.orderNumber}`} • {new Date(item.orderDate).toLocaleDateString('ar-EG')}
+                              </div>
+                            </div>
                           </div>
-                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${statusColor}`}>
-                            {statusLabel}
+                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 ${statusBadge.className}`}>
+                            {statusBadge.label}
                           </span>
                         </div>
 
-                        {/* Items Preview List: Prominently showing the Service/Product name and thumbnail */}
-                        <div className="space-y-2 py-1">
-                          {orderItems.length > 0 ? (
-                            orderItems.map((it: any, idx: number) => (
-                              <div key={idx} className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800">
-                                {it.productImage || it.image ? (
-                                  <img 
-                                    src={it.productImage || it.image} 
-                                    alt="" 
-                                    className="w-12 h-12 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700 shadow-xs" 
-                                  />
-                                ) : (
-                                  <div className="w-12 h-12 rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-600 flex items-center justify-center shrink-0 border border-teal-100 dark:border-teal-900">
-                                    {isServiceStore ? <Briefcase className="w-5 h-5" /> : <Package className="w-5 h-5" />}
-                                  </div>
-                                )}
-                                <div className="flex-1 min-w-0">
-                                  <p className="font-bold text-sm text-slate-900 dark:text-white truncate">
-                                    {it.productName || it.name || (isServiceStore ? 'جلسة استشارية متخصصة' : 'منتج')}
-                                  </p>
-                                  <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5 flex-wrap">
-                                    {it.variantName && (
-                                      <span className="bg-slate-200/70 dark:bg-slate-800 px-1.5 py-0.5 rounded text-[10px] font-medium text-slate-700 dark:text-slate-300">
-                                        {it.variantName}
-                                      </span>
-                                    )}
-                                    {it.quantity > 1 && (
-                                      <span className="text-[11px] text-slate-500">العدد: {it.quantity}</span>
-                                    )}
-                                    {it.digitalFileUrl && (
-                                      <span className="text-teal-600 dark:text-teal-400 font-bold flex items-center gap-1 text-[10px]">
-                                        <FileText className="w-3 h-3" />
-                                        ملف رقمي مرفق 📎
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            ))
-                          ) : (
-                            <div className="p-2 text-xs text-slate-400">
-                              {isServiceStore ? 'استشارة وخدمات مهنية' : 'منتجات المتجر'}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Footer: Price & Actions */}
-                        <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800 pt-3 gap-2">
-                          <div>
-                            <span className="text-[10px] text-slate-400 block">إجمالي الرسوم:</span>
-                            <p className="font-black text-brand-600 text-sm">
-                              {Number(o.total) === 0 ? 'مجاناً 🎁' : formatCurrency(tConverted, activeCurrency)}
-                            </p>
-                          </div>
-
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t text-xs" style={{ borderColor: palette.border }}>
+                          <span className="font-black" style={{ color: primaryColor }}>
+                            {item.isFree
+                              ? 'مجاناً 🎁'
+                              : formatCurrency(convertCurrency(item.orderTotal, store.baseCurrency, activeCurrency), activeCurrency)}
+                          </span>
                           <div className="flex items-center gap-2">
-                            {downloadableItem && (
+                            {waUrl && (
                               <a
-                                href={downloadableItem.digitalFileUrl}
-                                download={downloadableItem.digitalFileName || 'ملف_الخدمة'}
+                                href={waUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="px-3.5 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs"
-                                title="تحميل المستند المرفق مباشرة"
+                                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1"
                               >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>تحميل المنتج / الملف</span>
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>واتساب</span>
                               </a>
                             )}
-                            <Link 
-                              href={`/store/${slug}/track/${o.id}`} 
-                              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs"
+                            <Link
+                              href={`/store/${slug}/track/${item.orderId}`}
+                              className="px-3 py-1.5 rounded-xl border font-bold text-[11px] flex items-center gap-1"
+                              style={{ borderColor: palette.border, backgroundColor: palette.surface }}
                             >
                               <Eye className="w-3.5 h-3.5" />
-                              <span>{isServiceStore ? 'تفاصيل الخدمة' : 'عرض الفاتورة'}</span>
+                              <span>تفاصيل</span>
                             </Link>
                           </div>
                         </div>
-
                       </div>
                     );
                   })}
@@ -480,165 +1328,221 @@ export default function CustomerAccountPage() {
             </div>
           )}
 
-          {/* TAB 2: MY DIGITAL PRODUCTS & SERVICES LIBRARY */}
-          {activeTab === 'library' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between mb-6">
+          {/* ==================== TAB: ORDERS TABLE (Screenshot 2 Match) ==================== */}
+          {activeTab === 'orders' && (
+            <div
+              className="rounded-3xl p-5 sm:p-6 border space-y-6"
+              style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+            >
+              <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div>
-                  <h3 className="font-black text-lg flex items-center gap-2">
-                    <Sparkles className="w-5 h-5 text-amber-500" />
-                    <span>مكتبة خدماتي والملفات الرقمية 📦</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-1">
-                    جميع الخدمات والاستشارات المكتسبة والملفات الرقمية (PDF / حقائب تدريبية) المتاحة للتحميل والوصول المباشر.
+                  <h2 className="font-black text-lg flex items-center gap-2">
+                    <ShoppingBag className="w-5 h-5" style={{ color: primaryColor }} />
+                    <span>طلباتي</span>
+                  </h2>
+                  <p className="text-xs mt-1" style={{ color: palette.textMuted }}>
+                    جميع المنتجات والخدمات التي طلبتها من {store.name} وتاريخ كل طلب وسعره.
                   </p>
                 </div>
-                <span className="text-xs text-slate-400 font-bold bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-full">
-                  {purchasedItems.length} عنصر
+                <span
+                  className="text-xs font-bold px-3 py-1 rounded-full border"
+                  style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt, color: palette.textMuted }}
+                >
+                  {orders.length} طلب
                 </span>
               </div>
 
-              {purchasedItems.length === 0 ? (
-                <div className="text-center py-16 text-slate-500 bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
-                  <Sparkles className="w-12 h-12 mx-auto mb-3 opacity-30 text-amber-500" />
-                  <p className="font-bold text-base text-slate-700 dark:text-slate-300">
-                    مكتبتك الرقمية فارغة حالياً
-                  </p>
-                  <p className="text-xs mt-1 max-w-sm mx-auto text-slate-500">
-                    عند حجز أي خدمة أو الحصول على منتجات رقمية (سواء مجانية أو مدفوعة)، ستظهر هنا مباشرة مع روابط التحميل السريعة.
-                  </p>
-                  <Link 
-                    href={`/store/${slug}`} 
-                    className="inline-flex items-center gap-2 mt-5 px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs rounded-xl shadow-sm transition-all"
+              {orders.length === 0 ? (
+                <div
+                  className="text-center py-16 rounded-2xl border border-dashed space-y-3"
+                  style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                >
+                  <Package className="w-12 h-12 mx-auto opacity-30" style={{ color: primaryColor }} />
+                  <p className="font-bold text-base">لا توجد طلبات سابقة</p>
+                  <Link
+                    href={`/store/${slug}`}
+                    className="inline-block text-xs font-bold hover:underline"
+                    style={{ color: primaryColor }}
                   >
-                    <span>استكشاف الخدمات والمنتجات المتاحة ←</span>
+                    استعراض المنتجات والخدمات المتاحة ←
                   </Link>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {purchasedItems.map((item) => (
-                    <div 
-                      key={item.uniqueId} 
-                      className="border border-slate-200 dark:border-slate-800 rounded-2xl p-4 bg-white dark:bg-slate-850 shadow-xs flex flex-col justify-between gap-4 hover:shadow-sm transition-shadow"
-                    >
-                      <div className="space-y-3">
-                        {/* Top: Image & Title */}
-                        <div className="flex items-start gap-3">
-                          {item.image ? (
-                            <img 
-                              src={item.image} 
-                              alt={item.name} 
-                              className="w-16 h-16 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-slate-700 shadow-xs" 
-                            />
-                          ) : (
-                            <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-teal-500/10 to-brand-500/10 text-teal-600 flex items-center justify-center shrink-0 border border-teal-200/50 dark:border-teal-800/50">
-                              <Sparkles className="w-7 h-7" />
+                <>
+                  {/* Desktop Table */}
+                  <div className="hidden md:block rounded-2xl border overflow-hidden" style={{ borderColor: palette.border }}>
+                    <table className="w-full text-right text-xs">
+                      <thead style={{ backgroundColor: palette.surfaceAlt, color: palette.textMuted }}>
+                        <tr className="border-b" style={{ borderColor: palette.border }}>
+                          <th className="py-3.5 px-4 font-bold">المنتج / الخدمة</th>
+                          <th className="py-3.5 px-4 font-bold">النوع</th>
+                          <th className="py-3.5 px-4 font-bold">تاريخ الشراء</th>
+                          <th className="py-3.5 px-4 font-bold">السعر</th>
+                          <th className="py-3.5 px-4 font-bold">الحالة والإجراء</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {orders.map((o) => {
+                          let orderItems: any[] = [];
+                          try {
+                            orderItems = typeof o.items === 'string' ? JSON.parse(o.items) : o.items || [];
+                          } catch {}
+                          const firstRaw = orderItems[0] || {};
+                          const firstClassified = classifyCustomerOrderItem(firstRaw, o, isServiceStore, productById);
+                          const statusBadge = getOrderStatusBadge(o.status);
+                          const tConverted = convertCurrency(o.total, store.baseCurrency, activeCurrency);
+                          const extraCount = orderItems.length > 1 ? ` (+${orderItems.length - 1})` : '';
+
+                          return (
+                            <tr key={o.id} className="border-b last:border-b-0" style={{ borderColor: palette.border }}>
+                              <td className="py-3.5 px-4 font-bold">
+                                <div className="flex items-center gap-2.5">
+                                  <span>{firstClassified.name}{extraCount}</span>
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-4" style={{ color: palette.textMuted }}>
+                                {firstClassified.kindLabel}
+                              </td>
+                              <td className="py-3.5 px-4" style={{ color: palette.textMuted }}>
+                                {new Date(o.createdAt).toLocaleDateString('ar-EG', {
+                                  year: 'numeric',
+                                  month: 'long',
+                                  day: 'numeric',
+                                })}
+                              </td>
+                              <td className="py-3.5 px-4 font-black" style={{ color: Number(o.total) === 0 ? '#10b981' : primaryColor }}>
+                                {Number(o.total) === 0 ? 'مجاناً (0)' : formatCurrency(tConverted, activeCurrency)}
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <div className="flex items-center gap-2">
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusBadge.className}`}>
+                                    {statusBadge.label}
+                                  </span>
+                                  {firstClassified.canDownload && firstClassified.digitalFileUrl && (
+                                    <a
+                                      href={firstClassified.digitalFileUrl}
+                                      download={firstClassified.digitalFileName || 'ملف_المنتج'}
+                                      target={String(firstClassified.digitalFileUrl).startsWith('/') ? undefined : '_blank'}
+                                      rel="noopener noreferrer"
+                                      className="px-2.5 py-1 rounded-lg text-white text-[11px] font-bold flex items-center gap-1"
+                                      style={{ backgroundColor: primaryColor }}
+                                    >
+                                      <Download className="w-3 h-3" />
+                                      <span>تحميل</span>
+                                    </a>
+                                  )}
+                                  <Link
+                                    href={`/store/${slug}/track/${o.id}`}
+                                    className="px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 hover:opacity-80"
+                                    style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>تفاصيل</span>
+                                  </Link>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile Cards */}
+                  <div className="md:hidden space-y-3">
+                    {orders.map((o) => {
+                      let orderItems: any[] = [];
+                      try {
+                        orderItems = typeof o.items === 'string' ? JSON.parse(o.items) : o.items || [];
+                      } catch {}
+                      const firstClassified = classifyCustomerOrderItem(orderItems[0] || {}, o, isServiceStore, productById);
+                      const statusBadge = getOrderStatusBadge(o.status);
+                      const tConverted = convertCurrency(o.total, store.baseCurrency, activeCurrency);
+
+                      return (
+                        <div
+                          key={o.id}
+                          className="rounded-2xl border p-4 space-y-3"
+                          style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="font-black text-sm">{firstClassified.name}</div>
+                              <div className="text-[11px] mt-0.5" style={{ color: palette.textMuted }}>
+                                {firstClassified.kindLabel} • {new Date(o.createdAt).toLocaleDateString('ar-EG')}
+                              </div>
                             </div>
-                          )}
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[10px] text-slate-400 font-bold">
-                                طلب {item.orderNumber?.startsWith('#') ? item.orderNumber : `#${item.orderNumber}`}
-                              </span>
-                              {item.isFree ? (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                                  مجاناً 🎁
-                                </span>
-                              ) : (
-                                <span className="text-xs font-bold text-brand-600 dark:text-brand-400">
-                                  {formatCurrency(convertCurrency(item.price, store.baseCurrency, activeCurrency), activeCurrency)}
-                                </span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${statusBadge.className}`}>
+                              {statusBadge.label}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between pt-2 border-t text-xs" style={{ borderColor: palette.border }}>
+                            <span className="font-black" style={{ color: Number(o.total) === 0 ? '#10b981' : primaryColor }}>
+                              {Number(o.total) === 0 ? 'مجاناً 🎁' : formatCurrency(tConverted, activeCurrency)}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              {firstClassified.canDownload && firstClassified.digitalFileUrl && (
+                                <a
+                                  href={firstClassified.digitalFileUrl}
+                                  download={firstClassified.digitalFileName || 'ملف_المنتج'}
+                                  target={String(firstClassified.digitalFileUrl).startsWith('/') ? undefined : '_blank'}
+                                  rel="noopener noreferrer"
+                                  className="px-3 py-1.5 rounded-xl text-white text-[11px] font-bold flex items-center gap-1"
+                                  style={{ backgroundColor: primaryColor }}
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>تحميل</span>
+                                </a>
                               )}
+                              <Link
+                                href={`/store/${slug}/track/${o.id}`}
+                                className="px-3 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1"
+                                style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>تفاصيل</span>
+                              </Link>
                             </div>
-                            <h4 className="font-black text-sm text-slate-900 dark:text-white mt-1 line-clamp-2">
-                              {item.name}
-                            </h4>
-                            {item.variantName && (
-                              <p className="text-xs text-slate-500 mt-0.5 font-medium">
-                                {item.variantName}
-                              </p>
-                            )}
-                            <p className="text-[11px] text-slate-400 mt-1">
-                              {new Date(item.orderDate).toLocaleDateString('ar-EG')}
-                            </p>
                           </div>
                         </div>
-
-                        {/* Digital Attachment Card if exists */}
-                        {item.digitalFileUrl && (
-                          <div className="p-3 rounded-xl bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200/70 dark:border-teal-800/70 space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 truncate">
-                                <FileText className="w-4 h-4 text-teal-600 shrink-0" />
-                                <span className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
-                                  {item.digitalFileName || 'ملف رقمي مرفق'}
-                                </span>
-                              </div>
-                            </div>
-
-                            {item.canDownload ? (
-                              <a
-                                href={item.digitalFileUrl}
-                                download={item.digitalFileName || 'ملف_الخدمة'}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="w-full py-2.5 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition-all active:scale-95"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>تحميل المنتج / الملف الآن 📥</span>
-                              </a>
-                            ) : (
-                              <div className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 p-2 rounded-lg border border-amber-200 dark:border-amber-800 flex items-center gap-1.5 font-medium">
-                                <Lock className="w-3.5 h-3.5 shrink-0" />
-                                <span>بانتظار تأكيد التحويل المالي لتفعيل رابط التحميل المباشر</span>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Footer Link to Track Order */}
-                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                        <span className="text-slate-400 text-[11px]">
-                          حالة الحجز: {item.orderStatus === 'delivered' ? 'مكتمل ✅' : 'قيد التنفيذ ⏳'}
-                        </span>
-                        <Link 
-                          href={`/store/${slug}/track/${item.orderId}`}
-                          className="text-brand-600 dark:text-brand-400 font-bold hover:underline flex items-center gap-1"
-                        >
-                          <span>تفاصيل الحجز والفاتورة</span>
-                          <Eye className="w-3 h-3" />
-                        </Link>
-                      </div>
-
-                    </div>
-                  ))}
-                </div>
+                      );
+                    })}
+                  </div>
+                </>
               )}
             </div>
           )}
 
-          {/* TAB 3: IN-PLATFORM MESSAGES */}
+          {/* ==================== TAB: MESSAGES ==================== */}
           {activeTab === 'messages' && (
-            <div className="space-y-5">
+            <div
+              className="rounded-3xl p-5 sm:p-6 border space-y-5"
+              style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+            >
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="font-black text-lg flex items-center gap-2">
-                    <MessageSquare className="w-5 h-5 text-sky-600" />
+                  <h2 className="font-black text-lg flex items-center gap-2">
+                    <MessageSquare className="w-5 h-5" style={{ color: primaryColor }} />
                     <span>الرسائل والتواصل مع {store.name}</span>
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
+                  </h2>
+                  <p className="text-xs mt-0.5" style={{ color: palette.textMuted }}>
                     رسائلك المباشرة مع إدارة المنصة ومقدم الخدمة داخل حسابك
                   </p>
                 </div>
-                <span className="text-xs font-bold bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-full text-slate-500">
+                <span
+                  className="text-xs font-bold px-3 py-1 rounded-full border"
+                  style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt, color: palette.textMuted }}
+                >
                   {messages.length} رسالة
                 </span>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/30 p-4 space-y-3 max-h-[360px] overflow-y-auto">
+              <div
+                className="rounded-2xl border p-4 space-y-3 max-h-[380px] overflow-y-auto"
+                style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+              >
                 {messages.length === 0 ? (
-                  <div className="py-10 text-center space-y-2 text-slate-400">
+                  <div className="py-12 text-center space-y-2" style={{ color: palette.textMuted }}>
                     <MessageSquare className="w-10 h-10 mx-auto opacity-30" />
                     <p className="text-xs font-bold">لا توجد رسائل حالياً</p>
                     <p className="text-[11px]">يمكنك إرسال استفسارك مباشرة هنا وسيرد عليك فريق {store.name}.</p>
@@ -649,18 +1553,19 @@ export default function CustomerAccountPage() {
                     return (
                       <div key={msg.id} className={`flex flex-col ${isCustomer ? 'items-start' : 'items-end'}`}>
                         <div
-                          className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-xs ${
+                          className="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-xs border"
+                          style={
                             isCustomer
-                              ? 'bg-brand-600 text-white rounded-tr-sm'
-                              : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-tl-sm'
-                          }`}
+                              ? { backgroundColor: primaryColor, color: '#ffffff', borderColor: primaryColor }
+                              : { backgroundColor: palette.surface, color: palette.textMain, borderColor: palette.border }
+                          }
                         >
-                          <div className={`text-[10px] font-bold mb-1 ${isCustomer ? 'text-white/80' : 'text-sky-600 dark:text-sky-400'}`}>
+                          <div className="text-[10px] font-bold mb-1 opacity-80">
                             {isCustomer ? 'أنت' : store.name}
                           </div>
                           <p className="whitespace-pre-wrap">{msg.text}</p>
                         </div>
-                        <span className="text-[9px] text-slate-400 mt-1 px-1 font-mono">
+                        <span className="text-[9px] mt-1 px-1 font-mono" style={{ color: palette.textMuted }}>
                           {new Date(msg.createdAt).toLocaleString('ar-YE', {
                             month: 'short',
                             day: 'numeric',
@@ -680,12 +1585,18 @@ export default function CustomerAccountPage() {
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
                   placeholder={`اكتب رسالتك أو استفسارك إلى ${store.name}...`}
-                  className="flex-1 px-4 py-2.5 text-xs rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:ring-2 focus:ring-brand-500 resize-none"
+                  className="flex-1 px-4 py-2.5 text-xs rounded-2xl border outline-none resize-none"
+                  style={{
+                    backgroundColor: palette.inputBg,
+                    borderColor: palette.border,
+                    color: palette.textMain,
+                  }}
                 />
                 <button
                   type="submit"
                   disabled={isSendingReply || !replyText.trim()}
-                  className="px-5 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 sm:self-end h-10 shrink-0"
+                  className="px-5 py-2.5 rounded-2xl text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 sm:self-end h-10 shrink-0"
+                  style={{ backgroundColor: primaryColor }}
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>{isSendingReply ? 'جاري الإرسال...' : 'إرسال الرسالة'}</span>
@@ -694,88 +1605,275 @@ export default function CustomerAccountPage() {
             </div>
           )}
 
-          {/* TAB 4: ACCOUNT SETTINGS */}
+          {/* ==================== TAB: PROFILE & SECURITY (Screenshot 1 Match) ==================== */}
           {activeTab === 'settings' && (
-            <div className="space-y-8">
-              
-              {/* Change Password */}
-              <div>
-                <h3 className="font-black text-lg mb-2 flex items-center gap-2">
-                  <Lock className="w-5 h-5 text-brand-600" />
-                  تغيير كلمة المرور
-                </h3>
-                <p className="text-xs text-slate-500 mb-6">قم بتحديث كلمة المرور الخاصة بحسابك في هذا المتجر لحماية بياناتك.</p>
-                
-                <form onSubmit={handleChangePassword} className="space-y-4 max-w-md">
-                  {passError && <div className="p-3 bg-red-50 text-red-600 text-xs font-bold rounded-xl">{passError}</div>}
-                  {passSuccess && <div className="p-3 bg-green-50 text-green-600 text-xs font-bold rounded-xl">{passSuccess}</div>}
-                  
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">كلمة المرور الحالية</label>
-                    <input 
-                      type="password" 
-                      required
-                      value={oldPassword}
-                      onChange={e => setOldPassword(e.target.value)}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-brand-500 outline-none" 
-                      placeholder="••••••••"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">كلمة المرور الجديدة</label>
-                    <input 
-                      type="password" 
-                      required
-                      value={newPassword}
-                      onChange={e => setNewPassword(e.target.value)}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-brand-500 outline-none" 
-                      placeholder="••••••••"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">تأكيد كلمة المرور الجديدة</label>
-                    <input 
-                      type="password" 
-                      required
-                      value={confirmPassword}
-                      onChange={e => setConfirmPassword(e.target.value)}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-brand-500 outline-none" 
-                      placeholder="••••••••"
-                    />
-                  </div>
-                  <button 
-                    disabled={isChangingPass}
-                    type="submit" 
-                    className="w-full py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-xl font-bold text-sm transition-all shadow-sm"
+            <div className="space-y-6">
+              {/* Personal Info Card */}
+              <form
+                onSubmit={handleSaveProfile}
+                className="rounded-3xl p-5 sm:p-6 border space-y-6"
+                style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+              >
+                <div>
+                  <h2 className="font-black text-base sm:text-lg">المعلومات الشخصية</h2>
+                  <p className="text-xs mt-0.5" style={{ color: palette.textMuted }}>
+                    بياناتك الأساسية في المنصة، وتظهر في فواتيرك وطلباتك.
+                  </p>
+                </div>
+
+                {profileMsg && (
+                  <div
+                    className={`p-3 rounded-xl text-xs font-bold border ${
+                      profileMsg.type === 'ok'
+                        ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30'
+                        : 'bg-rose-500/10 text-rose-500 border-rose-500/30'
+                    }`}
                   >
-                    {isChangingPass ? 'جاري الحفظ...' : 'حفظ كلمة المرور'}
+                    {profileMsg.text}
+                  </div>
+                )}
+
+                {/* Avatar Uploader Row */}
+                <div className="flex flex-wrap items-center gap-4">
+                  <div
+                    className="w-16 h-16 rounded-2xl border overflow-hidden flex items-center justify-center shrink-0"
+                    style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                  >
+                    {profileAvatar ? (
+                      <img src={profileAvatar} alt={profileName} className="w-full h-full object-cover" />
+                    ) : (
+                      <User className="w-7 h-7" style={{ color: palette.textMuted }} />
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold">الصورة الشخصية (اختياري)</div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={avatarInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleAvatarUpload}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => avatarInputRef.current?.click()}
+                        className="px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-opacity hover:opacity-80"
+                        style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>رفع صورة</span>
+                      </button>
+                      {profileAvatar && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileAvatar(null)}
+                          className="px-3 py-1.5 rounded-xl border border-rose-500/30 text-rose-500 text-xs font-bold flex items-center gap-1 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>حذف</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="text-[10px]" style={{ color: palette.textMuted }}>
+                      صورة مربعة بصيغة PNG أو JPG
+                    </div>
+                  </div>
+                </div>
+
+                {/* Form Fields */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold">الاسم الكامل</label>
+                    <input
+                      type="text"
+                      required
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      placeholder="الاسم الكامل"
+                      className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none"
+                      style={{
+                        backgroundColor: palette.inputBg,
+                        borderColor: palette.border,
+                        color: palette.textMain,
+                      }}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold">البريد الإلكتروني</label>
+                    <input
+                      type="email"
+                      dir="ltr"
+                      spellCheck={false}
+                      value={profileEmail}
+                      disabled={Boolean(profileMeta?.email)}
+                      onChange={(e) => setProfileEmail(e.target.value)}
+                      placeholder="name@example.com"
+                      className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none text-left disabled:opacity-70"
+                      style={{
+                        backgroundColor: palette.surfaceAlt,
+                        borderColor: palette.border,
+                        color: palette.textMain,
+                      }}
+                    />
+                    {profileMeta?.email && (
+                      <p className="text-[10px]" style={{ color: palette.textMuted }}>
+                        تسجّل به الدخول، ولا يمكن تغييره
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold">رقم الجوال</label>
+                    <input
+                      type="tel"
+                      dir="ltr"
+                      spellCheck={false}
+                      value={profilePhone}
+                      onChange={(e) => setProfilePhone(e.target.value)}
+                      placeholder="77xxxxxxx"
+                      className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none text-left"
+                      style={{
+                        backgroundColor: palette.inputBg,
+                        borderColor: palette.border,
+                        color: palette.textMain,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <button
+                    type="submit"
+                    disabled={isSavingProfile}
+                    className="px-6 py-2.5 rounded-xl text-white font-bold text-xs sm:text-sm shadow-sm transition-all disabled:opacity-60 flex items-center gap-2"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{isSavingProfile ? 'جاري الحفظ...' : 'حفظ التغييرات'}</span>
                   </button>
-                </form>
-              </div>
+                </div>
+              </form>
 
-              {/* Logout Option */}
-              <div className="pt-6 border-t border-slate-200 dark:border-slate-800">
-                <h3 className="font-black text-lg mb-2 text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                  <LogOut className="w-5 h-5 text-red-500" />
-                  تسجيل الخروج
-                </h3>
-                <p className="text-xs text-slate-500 mb-4 max-w-md">يمكنك تسجيل الخروج من جلستك الحالية بأمان والعودة لتسجيل الدخول في أي وقت لمتابعة طلباتك وخدماتك.</p>
-                <button 
-                  type="button"
-                  onClick={handleLogout}
-                  className="px-6 py-2.5 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 font-bold text-sm rounded-xl transition-all inline-flex items-center gap-2"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>تسجيل الخروج من الحساب</span>
-                </button>
-              </div>
+              {/* Security & Password Card */}
+              <div
+                className="rounded-3xl p-5 sm:p-6 border space-y-5"
+                style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+              >
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div>
+                    <h3 className="font-black text-base sm:text-lg flex items-center gap-2">
+                      <Lock className="w-4 h-4" style={{ color: primaryColor }} />
+                      <span>الحساب والأمان</span>
+                    </h3>
+                    <p className="text-xs mt-0.5" style={{ color: palette.textMuted }}>
+                      كلمة المرور المستعملة لتسجيل الدخول إلى حسابك في {store.name}.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPasswords((v) => !v)}
+                    className="text-xs font-bold px-3 py-1.5 rounded-xl border flex items-center gap-1.5"
+                    style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                  >
+                    {showPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{showPasswords ? 'إخفاء' : 'إظهار'}</span>
+                  </button>
+                </div>
 
+                {profileMeta?.authProvider === 'google' ? (
+                  <div
+                    className="p-4 rounded-2xl border text-xs font-bold"
+                    style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt, color: palette.textMuted }}
+                  >
+                    هذا الحساب مسجل عبر جوجل ولا يستخدم كلمة مرور محلية.
+                  </div>
+                ) : (
+                  <form onSubmit={handleChangePassword} className="space-y-4 max-w-lg">
+                    {passError && (
+                      <div className="p-3 bg-rose-500/10 text-rose-500 border border-rose-500/30 text-xs font-bold rounded-xl">
+                        {passError}
+                      </div>
+                    )}
+                    {passSuccess && (
+                      <div className="p-3 bg-emerald-500/10 text-emerald-500 border border-emerald-500/30 text-xs font-bold rounded-xl">
+                        {passSuccess}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="sm:col-span-2 space-y-1.5">
+                        <label className="block text-xs font-bold">كلمة المرور الحالية</label>
+                        <input
+                          type={showPasswords ? 'text' : 'password'}
+                          required
+                          dir="ltr"
+                          value={oldPassword}
+                          onChange={(e) => setOldPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none text-left"
+                          style={{
+                            backgroundColor: palette.inputBg,
+                            borderColor: palette.border,
+                            color: palette.textMain,
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold">كلمة المرور الجديدة</label>
+                        <input
+                          type={showPasswords ? 'text' : 'password'}
+                          required
+                          dir="ltr"
+                          minLength={6}
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none text-left"
+                          style={{
+                            backgroundColor: palette.inputBg,
+                            borderColor: palette.border,
+                            color: palette.textMain,
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold">تأكيد كلمة المرور</label>
+                        <input
+                          type={showPasswords ? 'text' : 'password'}
+                          required
+                          dir="ltr"
+                          minLength={6}
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none text-left"
+                          style={{
+                            backgroundColor: palette.inputBg,
+                            borderColor: palette.border,
+                            color: palette.textMain,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      disabled={isChangingPass}
+                      type="submit"
+                      className="px-6 py-2.5 rounded-xl border font-bold text-xs sm:text-sm transition-all flex items-center gap-2 disabled:opacity-60"
+                      style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                    >
+                      <Lock className="w-4 h-4" />
+                      <span>{isChangingPass ? 'جاري التحديث...' : 'تغيير كلمة المرور'}</span>
+                    </button>
+                  </form>
+                )}
+              </div>
             </div>
           )}
-
-        </div>
-
-      </main>
+        </main>
+      </div>
     </div>
   );
 }

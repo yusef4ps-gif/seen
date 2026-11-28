@@ -3,10 +3,20 @@ interface CacheEntry<T> {
   expires: number;
 }
 
+export interface CachedDigitalAsset {
+  fileName: string;
+  ext: string;
+  mimeType: string;
+  dataBase64: string;
+}
+
 interface SeenServerCacheRegistry {
   stores: Map<string, CacheEntry<any>>;
   products: Map<string, CacheEntry<any[]>>;
   reviews: Map<string, CacheEntry<any[]>>;
+  coupons: Map<string, CacheEntry<any[]>>;
+  notifications: Map<string, CacheEntry<any>>;
+  digitalAssets: Map<string, CacheEntry<CachedDigitalAsset>>;
   blockedIps: Map<string, CacheEntry<{ blocked: boolean; reason?: string }>>;
   plans: CacheEntry<any[]> | null;
 }
@@ -21,9 +31,18 @@ function getRegistry(): SeenServerCacheRegistry {
       stores: new Map(),
       products: new Map(),
       reviews: new Map(),
+      coupons: new Map(),
+      notifications: new Map(),
+      digitalAssets: new Map(),
       blockedIps: new Map(),
       plans: null,
     };
+  }
+  if (!globalForCache.__seenServerCache.notifications) {
+    globalForCache.__seenServerCache.notifications = new Map();
+  }
+  if (!globalForCache.__seenServerCache.digitalAssets) {
+    globalForCache.__seenServerCache.digitalAssets = new Map();
   }
   return globalForCache.__seenServerCache;
 }
@@ -150,6 +169,30 @@ export function invalidateCachedPlans(): void {
   getRegistry().plans = null;
 }
 
+export function getCachedCoupons(storeId: string): any[] | null {
+  const entry = getRegistry().coupons.get(storeId);
+  if (entry && entry.expires > Date.now()) {
+    return entry.data;
+  }
+  if (entry) getRegistry().coupons.delete(storeId);
+  return null;
+}
+
+export function setCachedCoupons(storeId: string, coupons: any[], ttlMs = 60_000): void {
+  const reg = getRegistry();
+  pruneIfOversized(reg.coupons, 500);
+  reg.coupons.set(storeId, { data: coupons, expires: Date.now() + ttlMs });
+}
+
+export function invalidateCachedCoupons(storeId?: string | null): void {
+  const reg = getRegistry();
+  if (!storeId) {
+    reg.coupons.clear();
+    return;
+  }
+  reg.coupons.delete(storeId);
+}
+
 export async function isIpBlockedCached(
   ipAddress: string,
   lookupFn: (ip: string) => Promise<{ reason?: string | null } | null>,
@@ -174,4 +217,54 @@ export function invalidateBlockedIpCache(ipAddress?: string | null): void {
     return;
   }
   reg.blockedIps.delete(ipAddress);
+}
+
+export function getCachedNotifications(storeId: string): any | null {
+  const entry = getRegistry().notifications.get(storeId);
+  if (entry && entry.expires > Date.now()) {
+    return entry.data;
+  }
+  if (entry) getRegistry().notifications.delete(storeId);
+  return null;
+}
+
+export function setCachedNotifications(storeId: string, data: any, ttlMs = 15_000): void {
+  const reg = getRegistry();
+  pruneIfOversized(reg.notifications, 200);
+  reg.notifications.set(storeId, { data, expires: Date.now() + ttlMs });
+}
+
+export function invalidateCachedNotifications(storeId?: string | null): void {
+  const reg = getRegistry();
+  if (!storeId) {
+    reg.notifications.clear();
+    return;
+  }
+  reg.notifications.delete(storeId);
+}
+
+export function getCachedDigitalAsset(assetId: string): CachedDigitalAsset | null {
+  const entry = getRegistry().digitalAssets.get(assetId);
+  if (entry && entry.expires > Date.now()) {
+    return entry.data;
+  }
+  if (entry) getRegistry().digitalAssets.delete(assetId);
+  return null;
+}
+
+export function setCachedDigitalAsset(assetId: string, asset: CachedDigitalAsset, ttlMs = 600_000): void {
+  // Bound heap memory: only cache digital assets whose base64 representation is <= 4 MB
+  if (!asset?.dataBase64 || asset.dataBase64.length > 4 * 1024 * 1024) return;
+  const reg = getRegistry();
+  pruneIfOversized(reg.digitalAssets, 20);
+  reg.digitalAssets.set(assetId, { data: asset, expires: Date.now() + ttlMs });
+}
+
+export function invalidateCachedDigitalAsset(assetId?: string | null): void {
+  const reg = getRegistry();
+  if (!assetId) {
+    reg.digitalAssets.clear();
+    return;
+  }
+  reg.digitalAssets.delete(assetId);
 }

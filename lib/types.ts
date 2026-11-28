@@ -211,6 +211,9 @@ export interface ThemeConfig {
   storeType?: 'PHYSICAL' | 'SERVICE' | 'DIGITAL';
   professionalTitle?: string;
   bio?: string;
+  bannerUrl?: string;
+  bannerFit?: 'uncropped' | 'cover_top' | 'cover_center';
+  bannerOverlayStyle?: 'none' | 'light' | 'dark';
   showPortfolio?: boolean;
   portfolioItems?: PortfolioItem[];
   colors: {
@@ -220,6 +223,7 @@ export interface ThemeConfig {
     surface: string;       // Cards & elements surface
     textMain: string;      // Main heading color
     textMuted: string;     // Subtext color
+    scrollbar?: string;    // Optional custom vertical scrollbar thumb color
   };
   typography: {
     fontFamily: 'Tajawal' | 'Cairo' | 'Readex Pro' | 'Almarai';

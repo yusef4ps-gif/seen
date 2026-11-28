@@ -6,6 +6,7 @@ import { isAiAllowedForStore } from '../lib/ai-access';
 import { getSubscriptionExpiryInfo } from '../lib/store-helpers';
 import {
   isStoreOfferCurrentlyActive,
+  isStoreCouponCurrentlyActive,
   doesOfferApplyToProduct,
   resolveStorefrontOffersData,
   StoreOfferItem,
@@ -24,6 +25,10 @@ import {
   toSafeColorInputHex,
 } from '../lib/theme-colors';
 import {
+  classifyCustomerOrderItem,
+  getDigitalFileBadge,
+} from '../lib/customer-portal-utils';
+import {
   getCachedStore,
   setCachedStore,
   invalidateCachedStore,
@@ -33,6 +38,12 @@ import {
   getCachedReviews,
   setCachedReviews,
   invalidateCachedReviews,
+  getCachedDigitalAsset,
+  setCachedDigitalAsset,
+  invalidateCachedDigitalAsset,
+  getCachedNotifications,
+  setCachedNotifications,
+  invalidateCachedNotifications,
   isIpBlockedCached,
   invalidateBlockedIpCache,
 } from '../lib/server-cache';
@@ -268,6 +279,15 @@ test('theme-colors: hex normalization, dark/light smart background contrast & pa
   assert.equal(legacyPartialDark.isSurfaceDark, true);
   assert.equal(isDarkColor(legacyPartialDark.textMain), false);
   assert.ok(legacyPartialDark.headerBg.startsWith('rgba('));
+  assert.ok(legacyPartialDark.scrollbarThumb.startsWith('#'));
+  assert.ok(legacyPartialDark.scrollbarTrack.startsWith('rgba('));
+
+  const customScrollbar = resolveStorePalette({
+    primary: '#042f2e',
+    background: '#061614',
+    scrollbar: '#f59e0b',
+  });
+  assert.equal(customScrollbar.scrollbarThumb, '#f59e0b');
 });
 
 test('server-cache: caches store/products/reviews/blockedIPs and clears cleanly on invalidation', async () => {
@@ -305,4 +325,106 @@ test('server-cache: caches store/products/reviews/blockedIPs and clears cleanly 
   invalidateBlockedIpCache('1.2.3.4');
   await isIpBlockedCached('1.2.3.4', lookup, 5000);
   assert.equal(dbLookups, 2);
+
+  // Notifications cache
+  setCachedNotifications('store-id-a', { newOrdersCount: 3 }, 5000);
+  assert.equal(getCachedNotifications('store-id-a')?.newOrdersCount, 3);
+  invalidateCachedNotifications('store-id-a');
+  assert.equal(getCachedNotifications('store-id-a'), null);
+
+  // Digital assets cache & size guard (> 4 MB not cached in RAM)
+  setCachedDigitalAsset('asset-small', {
+    fileName: 'guide.pdf',
+    ext: '.pdf',
+    mimeType: 'application/pdf',
+    dataBase64: 'JVBERi0xLjQ=',
+  }, 5000);
+  assert.equal(getCachedDigitalAsset('asset-small')?.fileName, 'guide.pdf');
+  invalidateCachedDigitalAsset('asset-small');
+  assert.equal(getCachedDigitalAsset('asset-small'), null);
+
+  setCachedDigitalAsset('asset-oversize', {
+    fileName: 'huge.zip',
+    ext: '.zip',
+    mimeType: 'application/zip',
+    dataBase64: 'A'.repeat(4 * 1024 * 1024 + 10),
+  }, 5000);
+  assert.equal(getCachedDigitalAsset('asset-oversize'), null);
+});
+
+test('offers-utils: active coupons show the marquee bar even when no offers/comparePrices exist', () => {
+  const now = new Date('2026-11-28T12:00:00Z');
+  const activeCoupon = {
+    id: 'cp-1',
+    code: 'WELCOME20',
+    discount: 20,
+    type: 'percentage',
+    maxUses: 10,
+    usageCount: 2,
+    expiry: '2026-12-05T00:00:00Z',
+    isActive: true,
+  };
+  const expiredCoupon = { ...activeCoupon, id: 'cp-2', code: 'OLD10', expiry: '2026-11-20T00:00:00Z' };
+  const exhaustedCoupon = { ...activeCoupon, id: 'cp-3', code: 'FULL', usageCount: 10, maxUses: 10 };
+
+  assert.equal(isStoreCouponCurrentlyActive(activeCoupon, now), true);
+  assert.equal(isStoreCouponCurrentlyActive(expiredCoupon, now), false);
+  assert.equal(isStoreCouponCurrentlyActive(exhaustedCoupon, now), false);
+
+  const onlyExpiredResult = resolveStorefrontOffersData(
+    { themeConfig: JSON.stringify({ offersSidebarEnabled: true, offers: [] }) },
+    [{ id: 'p1', price: 100 }],
+    [expiredCoupon, exhaustedCoupon],
+    now
+  );
+  assert.equal(onlyExpiredResult.shouldShowSidebar, false);
+
+  const activeCouponResult = resolveStorefrontOffersData(
+    { themeConfig: JSON.stringify({ offersSidebarEnabled: true, offers: [] }) },
+    [{ id: 'p1', price: 100 }],
+    [activeCoupon, expiredCoupon],
+    now
+  );
+  assert.equal(activeCouponResult.shouldShowSidebar, true);
+  assert.equal(activeCouponResult.activeCoupons.length, 1);
+  assert.equal(activeCouponResult.activeCoupons[0].code, 'WELCOME20');
+});
+
+test('customer-portal-utils: classifies digital files, consultations, and file badges accurately', () => {
+  assert.equal(getDigitalFileBadge('marketing-guide.pdf', '/api/digital/abc'), 'PDF');
+  assert.equal(getDigitalFileBadge('contract.docx', '/api/digital/xyz'), 'WORD');
+  assert.equal(getDigitalFileBadge('unknown', ''), 'ملف رقمي');
+
+  const productMap = new Map<string, any>([
+    ['prod-dig', { id: 'prod-dig', name: 'دليل التسويق', description: 'شرح عملي شامل', tags: ['منتج رقمي'] }],
+    ['prod-cons', { id: 'prod-cons', name: 'استشارة مجانية', tags: ['service:consultation'] }],
+  ]);
+
+  const digitalClassified = classifyCustomerOrderItem(
+    {
+      productId: 'prod-dig',
+      productName: 'دليل التسويق',
+      price: 0,
+      quantity: 1,
+      digitalFileUrl: '/api/digital/file_123',
+      digitalFileName: 'guide.pdf',
+      digitalFileAccess: 'instant',
+    },
+    { id: 'ord-1', orderNumber: '#1001', total: 0, status: 'new', createdAt: '2026-11-28T10:00:00Z' },
+    true,
+    productMap
+  );
+  assert.equal(digitalClassified.kind, 'digital');
+  assert.equal(digitalClassified.kindLabel, 'منتج رقمي');
+  assert.equal(digitalClassified.canDownload, true);
+  assert.equal(digitalClassified.description, 'شرح عملي شامل');
+
+  const consultationClassified = classifyCustomerOrderItem(
+    { productId: 'prod-cons', productName: 'استشارة مجانية', price: 0, quantity: 1 },
+    { id: 'ord-2', orderNumber: '#1002', total: 0, status: 'processing', createdAt: '2026-11-28T11:00:00Z' },
+    true,
+    productMap
+  );
+  assert.equal(consultationClassified.kind, 'consultation');
+  assert.equal(consultationClassified.kindLabel, 'استشارة / خدمة');
 });

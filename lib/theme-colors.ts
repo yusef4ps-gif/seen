@@ -5,6 +5,7 @@ export interface ThemeColors {
   surface: string;
   textMain: string;
   textMuted: string;
+  scrollbar?: string;
 }
 
 export interface CuratedColorPalette {
@@ -232,6 +233,9 @@ export interface ResolvedStorePalette extends ThemeColors {
   surfaceAlt: string;
   border: string;
   inputBg: string;
+  scrollbarThumb: string;
+  scrollbarThumbHover: string;
+  scrollbarTrack: string;
 }
 
 /**
@@ -273,6 +277,24 @@ export function resolveStorePalette(
   const inputBg = surfaceDark ? mixHex(background, '#ffffff', 0.05) : '#f8fafc';
   const border = surfaceDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.10)';
 
+  // Resolve high-visibility scrollbar thumb + track tokens (merchant override or contrast-adjusted primary)
+  const customScrollbar = colors?.scrollbar ? toSafeColorInputHex(colors.scrollbar, '') : '';
+  let scrollbarThumb = customScrollbar;
+  if (!scrollbarThumb || !/^#[0-9a-f]{6}$/i.test(scrollbarThumb)) {
+    const primaryLum = getHexLuminance(primary);
+    if (bgDark && primaryLum < 0.18) {
+      scrollbarThumb = mixHex(primary, '#ffffff', 0.45);
+    } else if (!bgDark && primaryLum > 0.72) {
+      scrollbarThumb = mixHex(primary, '#0f172a', 0.35);
+    } else {
+      scrollbarThumb = primary;
+    }
+  }
+  const scrollbarThumbHover = bgDark
+    ? mixHex(scrollbarThumb, '#ffffff', 0.22)
+    : mixHex(scrollbarThumb, '#0f172a', 0.18);
+  const scrollbarTrack = bgDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.06)';
+
   return {
     primary,
     secondary,
@@ -280,11 +302,15 @@ export function resolveStorePalette(
     surface,
     textMain,
     textMuted,
+    ...(customScrollbar ? { scrollbar: customScrollbar } : {}),
     isDark: bgDark,
     isSurfaceDark: surfaceDark,
     headerBg,
     surfaceAlt,
     border,
     inputBg,
+    scrollbarThumb,
+    scrollbarThumbHover,
+    scrollbarTrack,
   };
 }

@@ -12,6 +12,19 @@ export interface StoreOfferItem {
   createdAt: string;
 }
 
+export interface StoreCouponItem {
+  id: string;
+  code: string;
+  discount: number;
+  type: string; // 'percentage' | 'fixed' | 'shipping' | string
+  maxUses?: number;
+  usageCount?: number;
+  expiry?: string | Date | null;
+  appliesTo?: string | null;
+  isActive?: boolean;
+  createdAt?: string | Date;
+}
+
 export function isStoreOfferCurrentlyActive(offer: StoreOfferItem, now: Date = new Date()): boolean {
   if (!offer || !offer.isActive) return false;
   if (offer.startDate) {
@@ -31,6 +44,22 @@ export function isStoreOfferCurrentlyActive(offer: StoreOfferItem, now: Date = n
   return true;
 }
 
+export function isStoreCouponCurrentlyActive(coupon: StoreCouponItem, now: Date = new Date()): boolean {
+  if (!coupon || coupon.isActive === false || !coupon.code) return false;
+  if (coupon.expiry) {
+    const exp = new Date(coupon.expiry);
+    if (!Number.isNaN(exp.getTime()) && exp < now) {
+      return false;
+    }
+  }
+  const maxUses = Number(coupon.maxUses) || 0;
+  const usageCount = Number(coupon.usageCount) || 0;
+  if (maxUses > 0 && usageCount >= maxUses) {
+    return false;
+  }
+  return true;
+}
+
 export function doesOfferApplyToProduct(offer: StoreOfferItem, productId: string): boolean {
   if (!offer || !productId) return false;
   if (offer.scopeType === 'all') return true;
@@ -43,13 +72,17 @@ export function doesOfferApplyToProduct(offer: StoreOfferItem, productId: string
 export function resolveStorefrontOffersData(
   store: any,
   products: any[],
+  couponsOrNow: StoreCouponItem[] | Date = [],
   now: Date = new Date()
 ): {
   sidebarEnabled: boolean;
   activeOffers: StoreOfferItem[];
+  activeCoupons: StoreCouponItem[];
   discountedProducts: any[];
   shouldShowSidebar: boolean;
 } {
+  const effectiveNow = couponsOrNow instanceof Date ? couponsOrNow : now;
+  const coupons = couponsOrNow instanceof Date ? [] : couponsOrNow;
   let config: any = {};
   if (store?.themeConfig) {
     if (typeof store.themeConfig === 'string') {
@@ -65,17 +98,22 @@ export function resolveStorefrontOffersData(
 
   const sidebarEnabled = config?.offersSidebarEnabled !== false;
   const rawOffers: StoreOfferItem[] = Array.isArray(config?.offers) ? config.offers : [];
-  const activeOffers = rawOffers.filter((offer) => isStoreOfferCurrentlyActive(offer, now));
+  const activeOffers = rawOffers.filter((offer) => isStoreOfferCurrentlyActive(offer, effectiveNow));
+  const activeCoupons = (Array.isArray(coupons) ? coupons : []).filter((c) =>
+    isStoreCouponCurrentlyActive(c, effectiveNow)
+  );
   const discountedProducts = (Array.isArray(products) ? products : []).filter(
     (p) => Number(p?.comparePrice) > Number(p?.price) && Number(p?.comparePrice) > 0
   );
 
   const shouldShowSidebar =
-    sidebarEnabled && (activeOffers.length > 0 || discountedProducts.length > 0);
+    sidebarEnabled &&
+    (activeOffers.length > 0 || discountedProducts.length > 0 || activeCoupons.length > 0);
 
   return {
     sidebarEnabled,
     activeOffers,
+    activeCoupons,
     discountedProducts,
     shouldShowSidebar,
   };

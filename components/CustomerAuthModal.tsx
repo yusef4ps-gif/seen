@@ -14,7 +14,7 @@ interface Props {
   storeId: string;
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: () => void | Promise<void>;
+  onSuccess: (customer?: any) => void | Promise<void>;
   defaultMode?: 'login' | 'register';
   subtitleNote?: string;
 }
@@ -73,24 +73,39 @@ export default function CustomerAuthModal({
     setLoading(true);
     setError('');
 
-    let res;
+    let res: any;
     if (mode === 'register') {
-      if (!registerEmail && !registerPhone) {
+      const cleanEmail = registerEmail.trim();
+      const cleanPhone = registerPhone.trim();
+      if (!cleanEmail && !cleanPhone) {
         setError('الرجاء إدخال البريد الإلكتروني أو رقم الهاتف على الأقل');
         setLoading(false);
         return;
       }
-      res = await registerCustomerAction(storeId, name, registerEmail, registerPhone, password);
+      res = await registerCustomerAction(storeId, name.trim(), cleanEmail, cleanPhone, password);
     } else {
-      res = await loginCustomerAction(storeId, emailOrPhone, password);
+      res = await loginCustomerAction(storeId, emailOrPhone.trim(), password);
     }
 
     if (res.success && res.customer) {
       setSessionData(res.customer);
-      const target = mode === 'register' ? (registerEmail || registerPhone) : emailOrPhone;
-      const customerName = mode === 'register' ? name : (res.customer.name || 'عميل');
+      if (res.authenticated) {
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(`seen_customer_${storeId}`, JSON.stringify(res.customer));
+          } catch (err) {
+            console.error('Failed to save customer to localStorage', err);
+          }
+        }
+        setLoading(false);
+        await onSuccess(res.customer);
+        return;
+      }
+
+      const target = mode === 'register' ? (registerEmail.trim() || registerPhone.trim()) : emailOrPhone.trim();
+      const customerName = mode === 'register' ? name.trim() : (res.customer.name || 'عميل');
       const otpRes = await sendCustomerVerificationCodeAction(target, customerName);
-      
+
       if (otpRes.success) {
         setOtpTarget(target);
         setShowOTP(true);
@@ -199,10 +214,11 @@ export default function CustomerAuthModal({
                     <input
                       type="text"
                       required
+                      autoComplete="name"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="مثال: أحمد محمد"
-                      className="w-full pr-10 pl-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all dark:text-white"
+                      className="w-full pr-10 pl-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all text-slate-900 dark:text-white placeholder:text-slate-400"
                     />
                   </div>
                 </div>
@@ -218,10 +234,15 @@ export default function CustomerAuthModal({
                   <input
                     type="text"
                     required
+                    dir="ltr"
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    autoComplete="username"
                     value={emailOrPhone}
                     onChange={(e) => setEmailOrPhone(e.target.value)}
                     placeholder="name@example.com أو 77xxxxxxx"
-                    className="w-full pr-10 pl-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all dark:text-white text-left dir-ltr"
+                    className="w-full pr-10 pl-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all text-slate-900 dark:text-white placeholder:text-slate-400 text-left"
                   />
                 </div>
               </div>
@@ -233,10 +254,15 @@ export default function CustomerAuthModal({
                       <Mail className="absolute right-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                       <input
                         type="email"
+                        dir="ltr"
+                        spellCheck={false}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        autoComplete="email"
                         value={registerEmail}
                         onChange={(e) => setRegisterEmail(e.target.value)}
                         placeholder="name@example.com"
-                        className="w-full pr-10 pl-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all dark:text-white text-left dir-ltr"
+                        className="w-full pr-10 pl-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all text-slate-900 dark:text-white placeholder:text-slate-400 text-left"
                       />
                     </div>
                   </div>
@@ -246,10 +272,13 @@ export default function CustomerAuthModal({
                       <Phone className="absolute right-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                       <input
                         type="tel"
+                        dir="ltr"
+                        spellCheck={false}
+                        autoComplete="tel"
                         value={registerPhone}
                         onChange={(e) => setRegisterPhone(e.target.value)}
                         placeholder="77xxxxxxx"
-                        className="w-full pr-10 pl-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all dark:text-white text-left dir-ltr"
+                        className="w-full pr-10 pl-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all text-slate-900 dark:text-white placeholder:text-slate-400 text-left"
                       />
                     </div>
                   </div>
@@ -263,10 +292,15 @@ export default function CustomerAuthModal({
                   <input
                     type="password"
                     required
+                    minLength={mode === 'register' ? 6 : undefined}
+                    dir="ltr"
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full pr-10 pl-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all dark:text-white text-left dir-ltr"
+                    className="w-full pr-10 pl-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all text-slate-900 dark:text-white placeholder:text-slate-400 text-left"
                   />
                 </div>
                 {mode === 'login' && (
@@ -314,7 +348,10 @@ export default function CustomerAuthModal({
                 {mode === 'login' ? 'ليس لديك حساب؟ ' : 'لديك حساب بالفعل؟ '}
                 <button 
                   type="button"
-                  onClick={() => setMode(mode === 'login' ? 'register' : 'login')}
+                  onClick={() => {
+                    setError('');
+                    setMode(mode === 'login' ? 'register' : 'login');
+                  }}
                   className="font-bold text-brand-600 dark:text-brand-400 hover:underline"
                 >
                   {mode === 'login' ? 'إنشاء حساب' : 'تسجيل الدخول'}
@@ -331,7 +368,7 @@ export default function CustomerAuthModal({
                 <p className="text-sm text-slate-500">
                   تم إرسال كود تحقق مكون من 4 أرقام إلى:
                   <br />
-                  <span className="font-bold text-slate-700 dark:text-slate-300" dir="ltr">{emailOrPhone}</span>
+                  <span className="font-bold text-slate-700 dark:text-slate-300" dir="ltr">{otpTarget || emailOrPhone}</span>
                 </p>
               </div>
 
@@ -341,11 +378,12 @@ export default function CustomerAuthModal({
                     key={idx}
                     ref={el => { otpRefs.current[idx] = el; }}
                     type="text"
+                    inputMode="numeric"
                     maxLength={1}
                     value={digit}
                     onChange={(e) => handleOtpChange(idx, e.target.value)}
                     onKeyDown={(e) => handleOtpKeyDown(idx, e)}
-                    className="w-12 h-14 text-center text-xl font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all dark:text-white"
+                    className="w-12 h-14 text-center text-xl font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all text-slate-900 dark:text-white"
                   />
                 ))}
               </div>

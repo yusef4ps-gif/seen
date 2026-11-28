@@ -152,6 +152,8 @@ export default function ThemeBuilderPage() {
   const surfaceColor = themeConfig?.colors?.surface || '#ffffff';
   const textMainColor = themeConfig?.colors?.textMain || '#0f172a';
   const textMutedColor = themeConfig?.colors?.textMuted || '#64748b';
+  const scrollbarColor = (themeConfig?.colors as any)?.scrollbar || '';
+  const bannerFit: 'uncropped' | 'cover_top' | 'cover_center' = (themeConfig as any)?.bannerFit || 'uncropped';
   const previewPalette = resolveStorePalette(themeConfig?.colors, primaryColor);
   const fontFamily = themeConfig?.typography?.fontFamily || 'Tajawal';
   const borderRadius = themeConfig?.layout?.borderRadius || 'curved';
@@ -215,6 +217,7 @@ export default function ThemeBuilderPage() {
     if (isSaving || !store) return;
     setIsSaving(true);
     try {
+      const rawScrollbar = (themeConfig?.colors as any)?.scrollbar;
       const normalizedColors = {
         primary: toSafeColorInputHex(themeConfig?.colors?.primary, '#0d9488'),
         secondary: toSafeColorInputHex(themeConfig?.colors?.secondary, '#0f172a'),
@@ -222,12 +225,14 @@ export default function ThemeBuilderPage() {
         surface: toSafeColorInputHex(themeConfig?.colors?.surface, previewPalette.surface),
         textMain: toSafeColorInputHex(themeConfig?.colors?.textMain, previewPalette.textMain),
         textMuted: toSafeColorInputHex(themeConfig?.colors?.textMuted, previewPalette.textMuted),
+        ...(rawScrollbar ? { scrollbar: toSafeColorInputHex(rawScrollbar, previewPalette.scrollbarThumb) } : {}),
       };
       const bannerUrl = (themeConfig as any)?.bannerUrl ?? store.banner;
       const payloadThemeConfig = {
         ...themeConfig,
         colors: normalizedColors,
         bannerUrl,
+        bannerFit,
       };
       const res = await updateStoreAction(store.id, { 
         primaryColor: normalizedColors.primary,
@@ -743,8 +748,73 @@ export default function ThemeBuilderPage() {
                   </div>
                 </div>
 
-                {/* Store Cover / Banner */}
+                {/* Scrollbar Color (Vertical Drag Bar) */}
                 <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
+                      لون شريط التمرير الجانبي (السحب):
+                    </label>
+                    {scrollbarColor && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextColors = { ...(themeConfig.colors || {}) } as any;
+                          delete nextColors.scrollbar;
+                          setThemeConfig({ ...themeConfig, colors: nextColors });
+                        }}
+                        className="text-[10px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                      >
+                        تلقائي بارز
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="color"
+                      value={toSafeColorInputHex(scrollbarColor || previewPalette.scrollbarThumb, previewPalette.scrollbarThumb)}
+                      onChange={(e) => setThemeConfig({
+                        ...themeConfig,
+                        colors: { ...(themeConfig.colors || {}), scrollbar: e.target.value } as any,
+                      })}
+                      className="w-10 h-10 rounded-xl cursor-pointer border-0 bg-transparent p-0"
+                    />
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={scrollbarColor || previewPalette.scrollbarThumb}
+                      onChange={(e) => setThemeConfig({
+                        ...themeConfig,
+                        colors: { ...(themeConfig.colors || {}), scrollbar: e.target.value } as any,
+                      })}
+                      className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {[
+                      { hex: '#14b8a6', label: 'فيروزي واضح' },
+                      { hex: '#3b82f6', label: 'أزرق ساطع' },
+                      { hex: '#10b981', label: 'زمردي لامع' },
+                      { hex: '#f59e0b', label: 'ذهبي بارز' },
+                      { hex: '#e2e8f0', label: 'فضي للداكن' },
+                    ].map((sb) => (
+                      <button
+                        type="button"
+                        key={sb.hex}
+                        onClick={() => setThemeConfig({
+                          ...themeConfig,
+                          colors: { ...(themeConfig.colors || {}), scrollbar: sb.hex } as any,
+                        })}
+                        className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[10px] font-bold flex items-center gap-1.5 hover:border-brand-400 transition-colors"
+                      >
+                        <span className="w-3 h-3 rounded-full border border-slate-300" style={{ backgroundColor: sb.hex }} />
+                        <span>{sb.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Store Cover / Banner */}
+                <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
                   <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
                     غلاف وبنر المتجر / البروفايل (Cover Banner):
                   </label>
@@ -756,6 +826,23 @@ export default function ThemeBuilderPage() {
                     }}
                     label="تغيير صورة الغلاف الرئيسية"
                   />
+                  <div className="pt-1 space-y-1.5">
+                    <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block">
+                      مقاس وعرض صورة الغلاف (لابتوب وجوال):
+                    </label>
+                    <select
+                      value={bannerFit}
+                      onChange={(e) => setThemeConfig({
+                        ...themeConfig,
+                        bannerFit: e.target.value as any,
+                      })}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold outline-none"
+                    >
+                      <option value="uncropped">إظهار الغلاف كاملاً بدون قص على اللابتوب (موصى به)</option>
+                      <option value="cover_top">ملء كامل العرض مع تثبيت أعلى الصورة/الرأس</option>
+                      <option value="cover_center">ملء العرض بالتوسيط التقليدي</option>
+                    </select>
+                  </div>
                 </div>
 
                 {/* Font Selector */}
@@ -1169,6 +1256,9 @@ export default function ThemeBuilderPage() {
               fontFamily,
               backgroundColor: previewPalette.background,
               color: previewPalette.textMain,
+              ['--seen-scrollbar-thumb' as any]: previewPalette.scrollbarThumb,
+              ['--seen-scrollbar-thumb-hover' as any]: previewPalette.scrollbarThumbHover,
+              ['--seen-scrollbar-track' as any]: previewPalette.scrollbarTrack,
             }}
           >
             
@@ -1296,9 +1386,24 @@ export default function ThemeBuilderPage() {
                       );
                     }
                     return (
-                      <div key={section.id} className="relative rounded-2xl overflow-hidden bg-slate-900 text-white min-h-[140px] flex items-center p-4 shadow-sm">
+                      <div key={section.id} className="relative rounded-2xl overflow-hidden bg-slate-900 text-white min-h-[155px] flex items-center p-4 shadow-sm">
                         {displayImage ? (
-                          <img src={displayImage} alt="Hero" className="absolute inset-0 w-full h-full object-cover opacity-50" />
+                          <>
+                            {bannerFit === 'uncropped' && (
+                              <img src={displayImage} alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40" />
+                            )}
+                            <img
+                              src={displayImage}
+                              alt="Hero"
+                              className={`absolute inset-0 w-full h-full opacity-60 ${
+                                bannerFit === 'cover_center'
+                                  ? 'object-cover object-center'
+                                  : bannerFit === 'cover_top'
+                                  ? 'object-cover object-top'
+                                  : 'object-contain object-center'
+                              }`}
+                            />
+                          </>
                         ) : (
                           <div
                             className="absolute inset-0"

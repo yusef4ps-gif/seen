@@ -4,6 +4,10 @@ import {
   CANONICAL_MIME_BY_EXT,
   buildContentDisposition,
 } from '@/lib/digital-assets';
+import {
+  getCachedDigitalAsset,
+  setCachedDigitalAsset,
+} from '@/lib/server-cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,20 +21,38 @@ export async function GET(
       return NextResponse.json({ error: 'Invalid asset ID' }, { status: 400 });
     }
 
-    const row = await prisma.siteContent.findUnique({
-      where: { key: `digital_asset_${assetId}` },
-    });
-
-    if (!row || row.group !== 'digital_assets' || !row.value) {
-      return NextResponse.json({ error: 'الملف غير موجود' }, { status: 404 });
-    }
-
-    const payload = JSON.parse(row.value) as {
+    let payload = getCachedDigitalAsset(assetId) as {
       fileName?: string;
       ext?: string;
       mimeType?: string;
       dataBase64?: string;
-    };
+    } | null;
+
+    if (!payload) {
+      const row = await prisma.siteContent.findUnique({
+        where: { key: `digital_asset_${assetId}` },
+      });
+
+      if (!row || row.group !== 'digital_assets' || !row.value) {
+        return NextResponse.json({ error: 'الملف غير موجود' }, { status: 404 });
+      }
+
+      payload = JSON.parse(row.value) as {
+        fileName?: string;
+        ext?: string;
+        mimeType?: string;
+        dataBase64?: string;
+      };
+
+      if (payload?.dataBase64) {
+        setCachedDigitalAsset(assetId, {
+          fileName: payload.fileName || `asset${payload.ext || ''}`,
+          ext: payload.ext || '',
+          mimeType: payload.mimeType || 'application/octet-stream',
+          dataBase64: payload.dataBase64,
+        });
+      }
+    }
 
     if (!payload?.dataBase64) {
       return NextResponse.json({ error: 'بيانات الملف غير صالحة' }, { status: 404 });

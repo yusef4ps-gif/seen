@@ -3,7 +3,7 @@
 import { prisma } from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { requireStoreOwner, requireAuth } from '@/app/actions/auth';
-import { invalidateCachedProducts } from '@/lib/server-cache';
+import { invalidateCachedProducts, invalidateCachedNotifications } from '@/lib/server-cache';
 
 export async function createProductAction(data: any) {
   try {
@@ -45,6 +45,7 @@ export async function createProductAction(data: any) {
     });
 
     invalidateCachedProducts(data.storeId);
+    invalidateCachedNotifications(data.storeId);
 
     try {
       if (store.slug) {
@@ -106,6 +107,7 @@ export async function updateProductAction(id: string, data: any) {
       data: updateData
     });
     invalidateCachedProducts(existingProduct.storeId);
+    invalidateCachedNotifications(existingProduct.storeId);
     try {
       revalidatePath(`/merchant/[slug]/inventory`, 'page');
       revalidatePath(`/merchant/[slug]/products`, 'page');
@@ -130,6 +132,7 @@ export async function deleteProductAction(id: string) {
       where: { id }
     });
     invalidateCachedProducts(existingProduct.storeId);
+    invalidateCachedNotifications(existingProduct.storeId);
     return { success: true };
   } catch (error) {
     console.error('Error deleting product:', error);

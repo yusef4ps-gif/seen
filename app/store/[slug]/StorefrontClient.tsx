@@ -17,7 +17,7 @@ import CustomServiceRequestModal from '@/components/CustomServiceRequestModal';
 import { Store, Product, ProductVariant, OrderItem, CurrencyCode, PaymentMethodType, ThemeConfig } from '@/lib/types';
 import { getStoreBySlugAction, getProductsByStoreAction } from '@/app/actions/store';
 import { createOrderAction, captureAbandonedCartAction, getCustomerOrdersAction } from '@/app/actions/order';
-import { validateCouponAction } from '@/app/actions/coupon';
+import { validateCouponAction, getActiveStoreCouponsAction } from '@/app/actions/coupon';
 import { getCurrentCustomerAction, logoutCustomerAction, recordCustomerVisitAction } from '@/app/actions/customer-auth';
 import CustomerAuthModal from '@/components/CustomerAuthModal';
 import BrandLogo from '@/components/BrandLogo';
@@ -33,6 +33,7 @@ import ImageUploader from '@/components/ImageUploader';
 import OffersSidebar from '@/components/OffersSidebar';
 import {
   StoreOfferItem,
+  StoreCouponItem,
   doesOfferApplyToProduct,
   resolveStorefrontOffersData,
 } from '@/lib/offers-utils';
@@ -108,9 +109,21 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
   const title = currentSlide.title || section.settings?.bannerTitle || store.name;
   const subtitle = currentSlide.subtitle || section.settings?.bannerSubtitle || store.description;
 
+  const parsedStoreThemeCfg = typeof store.themeConfig === 'string'
+    ? (() => { try { return JSON.parse(store.themeConfig); } catch { return {}; } })()
+    : (store.themeConfig || {});
+  const bannerFit: 'uncropped' | 'cover_top' | 'cover_center' = parsedStoreThemeCfg?.bannerFit || 'uncropped';
+  const heroFitClass =
+    bannerFit === 'cover_center'
+      ? 'w-full h-full object-cover object-center'
+      : bannerFit === 'cover_top'
+      ? 'w-full h-full object-cover object-top'
+      : 'w-full h-full object-contain object-center';
+
   const renderSliderImages = (imgClassName: string) => {
     if (slides.length === 0) return null;
     const isDimmed = imgClassName.includes('opacity-60');
+    const resolvedClass = imgClassName.replace('opacity-60', '');
     return (
       <div 
         className="relative overflow-hidden w-full h-full"
@@ -134,7 +147,7 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
             key={idx}
             src={slide.image}
             alt={`Slide ${idx + 1}`}
-            className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${imgClassName.replace('opacity-60', '')} ${idx === currentIndex ? 'z-10' : 'z-0'} object-[50%_25%]`}
+            className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${resolvedClass} ${idx === currentIndex ? 'z-10' : 'z-0'}`}
             style={{ opacity: idx === currentIndex ? (isDimmed ? 0.6 : 1) : 0 }}
           />
         ))}
@@ -156,8 +169,8 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
 
   if (presetId === 'tech-modern') {
     return (
-      <section className="relative w-full h-[250px] sm:h-[320px] lg:h-[400px] bg-slate-950 overflow-hidden">
-        {renderSliderImages("w-full h-full object-cover")}
+      <section className="relative w-full h-[250px] sm:h-[360px] lg:h-[440px] bg-slate-950 overflow-hidden">
+        {renderSliderImages(heroFitClass)}
         <div className="absolute inset-0 bg-slate-950/40" />
         <div className="absolute inset-0 bg-gradient-to-l from-slate-950 via-slate-900/80 to-transparent pointer-events-none" />
         
@@ -188,8 +201,8 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
 
   if (presetId === 'yemen-roastery') {
     return (
-      <section className="relative w-full h-[250px] sm:h-[320px] lg:h-[400px] bg-[#2a1306] overflow-hidden">
-        {renderSliderImages("w-full h-full object-cover")}
+      <section className="relative w-full h-[250px] sm:h-[360px] lg:h-[440px] bg-[#2a1306] overflow-hidden">
+        {renderSliderImages(heroFitClass)}
         <div className="absolute inset-0 bg-[#2a1306]/20" />
         <div className="absolute inset-0 bg-gradient-to-t from-[#1a0b02] via-[#2a1306]/50 to-transparent pointer-events-none" />
         
@@ -219,9 +232,7 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
   }
 
   if (presetId === 'service-expert' || isService) {
-    const parsedThemeConfig = typeof store.themeConfig === 'string'
-      ? (() => { try { return JSON.parse(store.themeConfig); } catch { return {}; } })()
-      : (store.themeConfig || {});
+    const parsedThemeConfig = parsedStoreThemeCfg;
     const profTitle = parsedThemeConfig?.professionalTitle;
     const hideBannerTexts = Boolean(parsedThemeConfig?.hideBannerTexts);
     const hideTrustBadges = Boolean(parsedThemeConfig?.hideTrustBadges);
@@ -237,16 +248,30 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
       } catch {}
     }
     const coverImage = resolvedBanner || parsedThemeConfig?.bannerUrl || (slides[0]?.image) || null;
+    const serviceImgClass =
+      bannerFit === 'cover_center'
+        ? 'object-cover object-center'
+        : bannerFit === 'cover_top'
+        ? 'object-cover object-top'
+        : 'object-cover object-top sm:object-contain sm:object-center';
 
     return (
-      <section id="about-section" className="relative w-full bg-slate-950 text-white pt-8 sm:pt-12 pb-3 sm:pb-5 px-3 sm:px-8 overflow-hidden min-h-[250px] sm:min-h-[340px] flex flex-col justify-between">
+      <section id="about-section" className="relative w-full bg-slate-950 text-white pt-8 sm:pt-10 pb-3 sm:pb-5 px-3 sm:px-8 overflow-hidden min-h-[250px] sm:min-h-[400px] lg:min-h-[460px] flex flex-col justify-between">
         {/* Background Cover Image with High-Readability Overlay */}
         {coverImage ? (
           <>
+            {bannerFit === 'uncropped' && (
+              <img
+                src={coverImage}
+                alt=""
+                aria-hidden="true"
+                className="hidden sm:block absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-50 pointer-events-none"
+              />
+            )}
             <img
               src={coverImage}
               alt={store.name}
-              className="absolute inset-0 w-full h-full object-cover object-top sm:object-center scale-100"
+              className={`absolute inset-0 w-full h-full ${serviceImgClass} scale-100`}
             />
             {/* Configurable overlay: none = 100% natural image, light = balanced, dark = high contrast */}
             {bannerOverlayStyle !== 'none' && (
@@ -387,8 +412,8 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
 
   // Default / Fashion Luxury Lookbook Hero
   return (
-    <section className="relative w-full h-[250px] sm:h-[320px] lg:h-[400px] bg-slate-950 overflow-hidden group">
-      {renderSliderImages("w-full h-full object-cover")}
+    <section className="relative w-full h-[250px] sm:h-[360px] lg:h-[440px] bg-slate-950 overflow-hidden group">
+      {renderSliderImages(heroFitClass)}
       <div className="absolute inset-0 bg-black/20 transition-colors group-hover:bg-black/30" />
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent pointer-events-none" />
       
@@ -416,6 +441,7 @@ export interface StorefrontClientProps {
   initialStore?: Store | null;
   initialProducts?: Product[];
   initialReviews?: any[];
+  initialCoupons?: StoreCouponItem[];
   initialCustomer?: any | null;
   serverFetched?: boolean;
 }
@@ -424,6 +450,7 @@ export default function CustomerStorefrontPage({
   initialStore = null,
   initialProducts = [],
   initialReviews = [],
+  initialCoupons = [],
   initialCustomer = null,
   serverFetched = false,
 }: StorefrontClientProps = {}) {
@@ -433,6 +460,7 @@ export default function CustomerStorefrontPage({
 
   const [store, setStore] = useState<Store | null>(initialStore);
   const [products, setProducts] = useState<Product[]>(initialProducts);
+  const [storeCoupons, setStoreCoupons] = useState<StoreCouponItem[]>(initialCoupons);
   const [isLoadingProducts, setIsLoadingProducts] = useState(!serverFetched && !initialStore);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedOfferFilter, setSelectedOfferFilter] = useState<StoreOfferItem | null>(null);
@@ -441,6 +469,7 @@ export default function CustomerStorefrontPage({
 
   // Customer Auth State
   const [currentCustomer, setCurrentCustomer] = useState<any>(initialCustomer);
+  const [isCustomerMenuOpen, setIsCustomerMenuOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authPromptMode, setAuthPromptMode] = useState<'login' | 'register'>('login');
   const [authPromptNote, setAuthPromptNote] = useState<string | undefined>(undefined);
@@ -681,8 +710,12 @@ export default function CustomerStorefrontPage({
         const s = await getStoreBySlugAction(slug);
         if (s) {
           setStore(s as any);
-          const prods = await getProductsByStoreAction(s.id);
+          const [prods, cpns] = await Promise.all([
+            getProductsByStoreAction(s.id),
+            getActiveStoreCouponsAction(s.id).catch(() => null),
+          ]);
           if (prods) setProducts(prods as any);
+          if (Array.isArray(cpns)) setStoreCoupons(cpns);
         }
       } catch (e) {
       } finally {
@@ -758,9 +791,37 @@ export default function CustomerStorefrontPage({
   }, [customerName, customerPhone, cart, store?.id, store?.baseCurrency]);
 
   const offersData = React.useMemo(
-    () => (store ? resolveStorefrontOffersData(store, products) : { activeOffers: [], discountedProducts: [], shouldShowSidebar: false }),
-    [store, products]
+    () =>
+      store
+        ? resolveStorefrontOffersData(store, products, storeCoupons)
+        : { sidebarEnabled: true, activeOffers: [], activeCoupons: [], discountedProducts: [], shouldShowSidebar: false },
+    [store, products, storeCoupons]
   );
+
+  // Sync merchant scrollbar theme colors cleanly to the viewport scrollbar (html)
+  const resolvedScrollbarTokens = React.useMemo(() => {
+    if (!store) return null;
+    let rawCfg: any = {};
+    try {
+      rawCfg = typeof store.themeConfig === 'string' ? JSON.parse(store.themeConfig) : (store.themeConfig || {});
+    } catch {}
+    const colors = rawCfg?.colors || {};
+    const primary = colors.primary || store.primaryColor || '#0d9488';
+    return resolveStorePalette({ ...colors, primary }, primary);
+  }, [store]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !resolvedScrollbarTokens) return;
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--seen-scrollbar-thumb', resolvedScrollbarTokens.scrollbarThumb);
+    rootStyle.setProperty('--seen-scrollbar-thumb-hover', resolvedScrollbarTokens.scrollbarThumbHover);
+    rootStyle.setProperty('--seen-scrollbar-track', resolvedScrollbarTokens.scrollbarTrack);
+    return () => {
+      rootStyle.removeProperty('--seen-scrollbar-thumb');
+      rootStyle.removeProperty('--seen-scrollbar-thumb-hover');
+      rootStyle.removeProperty('--seen-scrollbar-track');
+    };
+  }, [resolvedScrollbarTokens]);
 
   const handleSubmitReview = async () => {
     if (!store || !currentCustomer) {
@@ -1064,6 +1125,10 @@ export default function CustomerStorefrontPage({
     if (!store || !prod?.digitalFileUrl || isSubmittingOrder) return;
     setIsSubmittingOrder(true);
     try {
+      // Pre-warm digital asset cache + browser HTTP cache while order record saves
+      if (typeof window !== 'undefined' && prod.digitalFileUrl.startsWith('/')) {
+        fetch(prod.digitalFileUrl, { cache: 'force-cache' }).catch(() => null);
+      }
       const claimedItem: OrderItem = {
         productId: prod.id,
         productName: prod.name,
@@ -1357,7 +1422,7 @@ export default function CustomerStorefrontPage({
         color: palette.textMain,
       }}
     >
-      <style dangerouslySetInnerHTML={{ __html: `:root { --store-primary: ${primaryColor}; }` }} />
+      <style dangerouslySetInnerHTML={{ __html: `:root { --store-primary: ${primaryColor}; --seen-scrollbar-thumb: ${palette.scrollbarThumb}; --seen-scrollbar-thumb-hover: ${palette.scrollbarThumbHover}; --seen-scrollbar-track: ${palette.scrollbarTrack}; }` }} />
       
       {/* 1. ANNOUNCEMENT BAR (Customized per theme) */}
       {(() => {
@@ -1438,7 +1503,9 @@ export default function CustomerStorefrontPage({
               {currentCustomer ? (
                 <div className="relative group">
                   <button
-                    className="flex items-center gap-1 sm:gap-2 px-2 py-1.5 sm:px-3 sm:py-2 text-[11px] sm:text-xs font-bold border rounded-full transition-opacity hover:opacity-90"
+                    type="button"
+                    onClick={() => setIsCustomerMenuOpen((v) => !v)}
+                    className="flex items-center gap-1 sm:gap-2 px-2.5 py-1.5 sm:px-3 sm:py-2 text-[11px] sm:text-xs font-bold border rounded-full transition-opacity hover:opacity-90"
                     style={{
                       backgroundColor: palette.surfaceAlt,
                       borderColor: palette.border,
@@ -1446,11 +1513,15 @@ export default function CustomerStorefrontPage({
                     }}
                   >
                     <User className="w-3.5 h-3.5 sm:w-4 sm:h-4" style={{ color: primaryColor }} />
-                    <span className="hidden sm:inline max-w-[80px] truncate">{currentCustomer.name}</span>
+                    <span className="max-w-[72px] sm:max-w-[95px] truncate">{currentCustomer.name}</span>
                     <ChevronDown className="w-3 h-3 opacity-50" />
                   </button>
                   <div
-                    className="absolute right-0 top-full mt-2 w-48 border rounded-xl shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all flex flex-col overflow-hidden z-50"
+                    className={`absolute right-0 top-full mt-2 w-56 border rounded-2xl shadow-2xl transition-all flex flex-col overflow-hidden z-50 ${
+                      isCustomerMenuOpen
+                        ? 'opacity-100 visible translate-y-0'
+                        : 'opacity-0 invisible group-hover:opacity-100 group-hover:visible'
+                    }`}
                     style={{
                       backgroundColor: palette.surface,
                       borderColor: palette.border,
@@ -1459,22 +1530,62 @@ export default function CustomerStorefrontPage({
                   >
                     <div className="px-4 py-3 border-b" style={{ borderColor: palette.border }}>
                       <p className="text-sm font-bold truncate" style={{ color: palette.textMain }}>{currentCustomer.name}</p>
-                      <p className="text-xs truncate mt-0.5" dir="ltr" style={{ color: palette.textMuted }}>{currentCustomer.phone}</p>
+                      <p className="text-xs truncate mt-0.5" dir="ltr" style={{ color: palette.textMuted }}>
+                        {currentCustomer.email || currentCustomer.phone}
+                      </p>
                     </div>
-                    <Link href={`/store/${store.slug}/account?tab=purchases`} className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2">
-                      <span>{isServiceStore ? 'حجوزاتي وخدماتي' : 'مشترياتك'}</span>
+                    <Link
+                      href={`/store/${store.slug}/account?tab=overview`}
+                      onClick={() => setIsCustomerMenuOpen(false)}
+                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2"
+                    >
+                      <span>لوحة حسابي</span>
+                      <Sparkles className="w-3.5 h-3.5" style={{ color: primaryColor }} />
+                    </Link>
+                    <Link
+                      href={`/store/${store.slug}/account?tab=library`}
+                      onClick={() => setIsCustomerMenuOpen(false)}
+                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2"
+                    >
+                      <span>ملفاتي الرقمية</span>
+                      <Download className="w-3.5 h-3.5 text-emerald-500" />
+                    </Link>
+                    <Link
+                      href={`/store/${store.slug}/account?tab=consultations`}
+                      onClick={() => setIsCustomerMenuOpen(false)}
+                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2"
+                    >
+                      <span>{isServiceStore ? 'استشاراتي وحجوزاتي' : 'خدماتي وحجوزاتي'}</span>
+                      <Briefcase className="w-3.5 h-3.5" style={{ color: palette.textMuted }} />
+                    </Link>
+                    <Link
+                      href={`/store/${store.slug}/account?tab=orders`}
+                      onClick={() => setIsCustomerMenuOpen(false)}
+                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2"
+                    >
+                      <span>طلباتي</span>
                       <ShoppingBag className="w-3.5 h-3.5" style={{ color: palette.textMuted }} />
                     </Link>
-                    <Link href={`/store/${store.slug}/account?tab=messages`} className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2">
+                    <Link
+                      href={`/store/${store.slug}/account?tab=messages`}
+                      onClick={() => setIsCustomerMenuOpen(false)}
+                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2"
+                    >
                       <span>الرسائل والتواصل</span>
                       <MessageCircle className="w-3.5 h-3.5 text-sky-500" />
                     </Link>
-                    <Link href={`/store/${store.slug}/account?tab=settings`} className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2 border-b" style={{ borderColor: palette.border }}>
-                      <span>إعدادات الحساب</span>
+                    <Link
+                      href={`/store/${store.slug}/account?tab=settings`}
+                      onClick={() => setIsCustomerMenuOpen(false)}
+                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2 border-b"
+                      style={{ borderColor: palette.border }}
+                    >
+                      <span>الملف الشخصي</span>
                       <Settings className="w-3.5 h-3.5" style={{ color: palette.textMuted }} />
                     </Link>
                     <button 
                       onClick={async () => {
+                        setIsCustomerMenuOpen(false);
                         await logoutCustomerAction();
                         if (typeof window !== 'undefined') {
                           localStorage.removeItem(`seen_customer_${store.id}`);
@@ -1491,7 +1602,13 @@ export default function CustomerStorefrontPage({
                 </div>
               ) : (
                 <button
-                  onClick={() => setIsAuthModalOpen(true)}
+                  onClick={() => {
+                    setPendingFreeDownloadProduct(null);
+                    setPendingCheckoutAfterAuth(false);
+                    setAuthPromptMode('login');
+                    setAuthPromptNote(undefined);
+                    setIsAuthModalOpen(true);
+                  }}
                   className="px-3 py-1.5 sm:px-4 sm:py-2 text-[11px] sm:text-xs font-bold border hover:opacity-90 rounded-full transition-opacity flex items-center gap-1.5"
                   style={{
                     backgroundColor: palette.surfaceAlt,
@@ -1580,34 +1697,67 @@ export default function CustomerStorefrontPage({
       </header>
 
       {/* 3. DYNAMIC HOMEPAGE SECTIONS - ARCHITECTURALLY DIFFERENT PER THEME */}
-      <div className="space-y-6 sm:space-y-12">
-        {(theme.sections || [])
-          .filter(s => s.isVisible && s.type !== 'announcement_bar')
-          .map((section) => {
-            
-            // --- SECTION: HERO BANNER ---
-            if (section.type === 'hero_slider') {
-              return (
-                <HeroSectionRenderer 
-                  key={section.id} 
-                  section={section} 
-                  presetId={presetId} 
-                  store={store} 
-                  legacyBannerImages={legacyBannerImages} 
-                  legacyBannerInterval={legacyBannerInterval} 
-                  secondaryColor={secondaryColor} 
-                  primaryColor={primaryColor}
-                  onOpenCustomRequest={() => setIsCustomRequestModalOpen(true)}
-                  isServiceStore={isServiceStore}
-                />
-              );
-            }
+      <div className="space-y-4 sm:space-y-8">
+        {(() => {
+          const visibleSections = (theme.sections || []).filter(
+            (s) => s.isVisible && s.type !== 'announcement_bar'
+          );
+          const hasHeroVisible = visibleSections.some((s) => s.type === 'hero_slider');
 
-            // --- SECTION: FEATURES STRIP (Modern Dynamic Platform Categories Navigation) ---
-            if (section.type === 'features_strip') {
-              if (isServiceStore) {
-                return (
-                  <section key={section.id} className="max-w-4xl mx-auto px-3 sm:px-8 mt-3 sm:mt-5 sticky top-14 sm:top-20 z-30 pt-1 pb-2">
+          const marqueeElement = (
+            <OffersSidebar
+              visible={offersData.shouldShowSidebar}
+              activeOffers={offersData.activeOffers}
+              activeCoupons={offersData.activeCoupons}
+              discountedProducts={offersData.discountedProducts}
+              allProducts={products}
+              primaryColor={primaryColor}
+              secondaryColor={secondaryColor}
+              isServiceStore={isServiceStore}
+              activeOfferFilterId={selectedOfferFilter?.id || null}
+              onSelectOfferFilter={setSelectedOfferFilter}
+              onSelectCouponCode={(code) => {
+                setCouponCode(code);
+                toast.success(`تم نسخ وتجهيز كود الخصم (${code}) — سيُطبّق عند الطلب ✅`);
+              }}
+              onSelectProduct={(prod) => {
+                setSelectedProduct(prod);
+                setSelectedVariant(prod.variants && prod.variants.length > 0 ? prod.variants[0] : null);
+                setItemQuantity(1);
+              }}
+              formatPrice={getFormattedPrice}
+            />
+          );
+
+          return (
+            <>
+              {!hasHeroVisible && marqueeElement}
+              {visibleSections.map((section) => {
+                // --- SECTION: HERO BANNER + EDGE-TO-EDGE OFFERS MARQUEE ---
+                if (section.type === 'hero_slider') {
+                  return (
+                    <div key={section.id} className="w-full">
+                      <HeroSectionRenderer
+                        section={section}
+                        presetId={presetId}
+                        store={store}
+                        legacyBannerImages={legacyBannerImages}
+                        legacyBannerInterval={legacyBannerInterval}
+                        secondaryColor={secondaryColor}
+                        primaryColor={primaryColor}
+                        onOpenCustomRequest={() => setIsCustomRequestModalOpen(true)}
+                        isServiceStore={isServiceStore}
+                      />
+                      {marqueeElement}
+                    </div>
+                  );
+                }
+
+                // --- SECTION: FEATURES STRIP (Modern Dynamic Platform Categories Navigation) ---
+                if (section.type === 'features_strip') {
+                  if (isServiceStore) {
+                    return (
+                      <section key={section.id} className="max-w-4xl mx-auto px-3 sm:px-8 mt-2 sm:mt-4 sticky top-14 sm:top-20 z-30 pt-1 pb-2">
                     <div
                       className="p-1.5 sm:p-2 rounded-2xl sm:rounded-3xl flex items-center justify-center gap-1.5 sm:gap-2.5 border shadow-md backdrop-blur-md transition-colors"
                       style={{
@@ -2423,7 +2573,7 @@ export default function CustomerStorefrontPage({
                                     {isFree && prod.digitalFileUrl ? <Download className="w-4 h-4" /> : <CalendarCheck className="w-4 h-4" />}
                                     <span>
                                       {isFree
-                                        ? (prod.digitalFileUrl ? 'تحميل المنتج مجاناً ⚡' : 'طلب الخدمة مجاناً 🎁')
+                                        ? (prod.digitalFileUrl ? (isSubmittingOrder ? 'جاري التجهيز ⚡...' : 'تحميل المنتج مجاناً ⚡') : 'طلب الخدمة مجاناً 🎁')
                                         : prod.tags && prod.tags.some((t: string) => t === 'service:consultation' || t.startsWith('sessions:'))
                                         ? 'طلب حجز الاستشارة 🗓️'
                                         : prod.tags?.includes('subscription:monthly') || prod.tags?.includes('subscription:yearly')
@@ -2701,6 +2851,9 @@ export default function CustomerStorefrontPage({
 
             return null;
           })}
+            </>
+          );
+        })()}
       </div>
 
       {/* Product Detail Modal */}
@@ -2791,7 +2944,9 @@ export default function CustomerStorefrontPage({
                         >
                           <Download className="w-4 h-4" />
                           <span>
-                            {currentCustomer ? 'تحميل المنتج مجاناً الآن 📥' : 'سجّل للتحميل المجاني الفوري 📥'}
+                            {isSubmittingOrder
+                              ? 'جاري التجهيز ⚡...'
+                              : (currentCustomer ? 'تحميل المنتج مجاناً الآن 📥' : 'سجّل للتحميل المجاني الفوري 📥')}
                           </span>
                         </button>
                       ) : (
@@ -3663,7 +3818,7 @@ export default function CustomerStorefrontPage({
           setAuthPromptMode('login');
           setAuthPromptNote(undefined);
         }}
-        onSuccess={async () => {
+        onSuccess={async (authenticatedCustomer) => {
           setIsAuthModalOpen(false);
           const pendingProd = pendingFreeDownloadProduct;
           const shouldAutoCheckout = pendingCheckoutAfterAuth;
@@ -3672,7 +3827,7 @@ export default function CustomerStorefrontPage({
           setAuthPromptMode('login');
           setAuthPromptNote(undefined);
 
-          const customer = await getCurrentCustomerAction();
+          const customer = authenticatedCustomer || await getCurrentCustomerAction();
           if (customer) {
             setCurrentCustomer(customer);
             if (typeof window !== 'undefined') {
@@ -3683,16 +3838,27 @@ export default function CustomerStorefrontPage({
             setCustomerName(customer.name || '');
             setCustomerPhone(customer.phone || '');
             setCustomerEmail(customer.email || '');
-            const orders = await getCustomerOrdersAction(store.id, customer.customerId, 'id', customer.phone || undefined);
-            if (orders && orders.length > 0) {
-              setCity(orders[0].city || store.city || '');
-              setAddress(orders[0].address || '');
-            }
 
             if (pendingProd) {
+              // Claim immediately without waiting for historical order lookup
+              getCustomerOrdersAction(store.id, customer.customerId, 'id', customer.phone || undefined)
+                .then((orders) => {
+                  if (orders && orders.length > 0) {
+                    setCity(orders[0].city || store.city || '');
+                    setAddress(orders[0].address || '');
+                  }
+                })
+                .catch(() => null);
               await executeFreeDigitalClaim(pendingProd, customer);
-            } else if (shouldAutoCheckout && cart.length > 0 && cartTotalConverted <= 0) {
-              await submitOrderWithCustomer(customer);
+            } else {
+              const orders = await getCustomerOrdersAction(store.id, customer.customerId, 'id', customer.phone || undefined);
+              if (orders && orders.length > 0) {
+                setCity(orders[0].city || store.city || '');
+                setAddress(orders[0].address || '');
+              }
+              if (shouldAutoCheckout && cart.length > 0 && cartTotalConverted <= 0) {
+                await submitOrderWithCustomer(customer);
+              }
             }
           }
         }}
@@ -3752,7 +3918,7 @@ export default function CustomerStorefrontPage({
                         <a
                           href={it.digitalFileUrl}
                           download={it.digitalFileName || 'ملف_الخدمة'}
-                          target="_blank"
+                          target={String(it.digitalFileUrl).startsWith('/') ? undefined : '_blank'}
                           rel="noopener noreferrer"
                           className="w-full py-2.5 px-4 rounded-xl text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all active:scale-95"
                           style={{ backgroundColor: primaryColor }}
@@ -3783,16 +3949,24 @@ export default function CustomerStorefrontPage({
                   <span>{isServiceStore ? 'إرسال تفاصيل الحجز والإشعار عبر واتساب 💬' : 'إرسال تفاصيل الطلب والإشعار عبر واتساب 💬'}</span>
                 </a>
               )}
-              {(isServiceStore || orderSuccess.isFreeDigitalClaim) && (
-                <Link
-                  href={`/store/${store.slug}/account?tab=library`}
-                  className="w-full py-3.5 rounded-xl text-white font-bold flex items-center justify-center gap-2 transition-all shadow-md active:scale-95 text-sm"
-                  style={{ backgroundColor: primaryColor }}
-                >
-                  <Briefcase className="w-4 h-4" />
-                  <span>عرض مكتبتي والملفات القابلة للتحميل 💼</span>
-                </Link>
-              )}
+              {(() => {
+                const digitalItem = orderSuccess.items?.find((it: any) => it.digitalFileUrl);
+                if (!isServiceStore && !orderSuccess.isFreeDigitalClaim && !digitalItem) return null;
+                const detailParam =
+                  digitalItem?.productId && orderSuccess?.id
+                    ? `&detail=${encodeURIComponent(`${orderSuccess.id}-${digitalItem.productId}`)}`
+                    : '';
+                return (
+                  <Link
+                    href={`/store/${store.slug}/account?tab=library${detailParam}`}
+                    className="w-full py-3.5 rounded-xl text-white font-bold flex items-center justify-center gap-2 transition-all shadow-md active:scale-95 text-sm"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    <Briefcase className="w-4 h-4" />
+                    <span>عرض لوحة ملفاتي الرقمية وحسابي 💼</span>
+                  </Link>
+                );
+              })()}
               <Link 
                 href={`/store/${store.slug}/track/${orderSuccess.id}`}
                 className="w-full py-3.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold flex items-center justify-center gap-2 transition-all shadow-md shadow-brand-600/20 text-sm"
@@ -3837,25 +4011,6 @@ export default function CustomerStorefrontPage({
         phone={store.whatsapp || store.phone} 
         storeName={store.name} 
         className={cart.length > 0 ? "!bottom-20 sm:!bottom-6" : ""}
-      />
-
-      {/* Animated Offers & Discounts Sidebar (Shown only when activated & active offers exist) */}
-      <OffersSidebar
-        visible={offersData.shouldShowSidebar}
-        activeOffers={offersData.activeOffers}
-        discountedProducts={offersData.discountedProducts}
-        allProducts={products}
-        primaryColor={primaryColor}
-        secondaryColor={secondaryColor}
-        isServiceStore={isServiceStore}
-        activeOfferFilterId={selectedOfferFilter?.id || null}
-        onSelectOfferFilter={setSelectedOfferFilter}
-        onSelectProduct={(prod) => {
-          setSelectedProduct(prod);
-          setSelectedVariant(prod.variants && prod.variants.length > 0 ? prod.variants[0] : null);
-          setItemQuantity(1);
-        }}
-        formatPrice={getFormattedPrice}
       />
 
       {/* Share Platform Modal */}

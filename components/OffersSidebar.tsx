@@ -1,24 +1,26 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Flame,
-  Gift,
-  Zap,
   X,
-  ChevronLeft,
   Sparkles,
   Tag,
   Clock,
   ShoppingBag,
   Briefcase,
   ArrowLeft,
+  Ticket,
+  Copy,
+  Check,
+  ChevronLeft,
 } from 'lucide-react';
-import { StoreOfferItem, doesOfferApplyToProduct } from '@/lib/offers-utils';
+import { StoreOfferItem, StoreCouponItem, doesOfferApplyToProduct } from '@/lib/offers-utils';
 
 interface OffersSidebarProps {
   visible: boolean;
   activeOffers: StoreOfferItem[];
+  activeCoupons?: StoreCouponItem[];
   discountedProducts: any[];
   allProducts: any[];
   primaryColor: string;
@@ -26,6 +28,7 @@ interface OffersSidebarProps {
   isServiceStore: boolean;
   activeOfferFilterId: string | null;
   onSelectOfferFilter: (offer: StoreOfferItem | null) => void;
+  onSelectCouponCode?: (code: string) => void;
   onSelectProduct: (product: any) => void;
   formatPrice: (priceInBase: number) => string;
 }
@@ -33,6 +36,7 @@ interface OffersSidebarProps {
 export default function OffersSidebar({
   visible,
   activeOffers,
+  activeCoupons = [],
   discountedProducts,
   allProducts,
   primaryColor,
@@ -40,19 +44,67 @@ export default function OffersSidebar({
   isServiceStore,
   activeOfferFilterId,
   onSelectOfferFilter,
+  onSelectCouponCode,
   onSelectProduct,
   formatPrice,
 }: OffersSidebarProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [tickerIndex, setTickerIndex] = useState(0);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
-  const totalDealsCount = activeOffers.length + discountedProducts.length;
+  const totalDealsCount = activeOffers.length + activeCoupons.length + discountedProducts.length;
 
-  // Build concise rotating headlines for the animated floating side bar
-  const tickerItems: { label: string; sub: string }[] = [
+  if (!visible || totalDealsCount === 0) {
+    return null;
+  }
+
+  const formatCouponBadge = (coupon: StoreCouponItem) => {
+    if (coupon.type === 'shipping') return 'شحن مجاني';
+    if (coupon.type === 'percentage') return `خصم ${coupon.discount}%`;
+    return `خصم ${formatPrice(Number(coupon.discount) || 0)}`;
+  };
+
+  const handleCopyCoupon = async (code: string) => {
+    const cleanCode = code.trim().toUpperCase();
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cleanCode);
+      }
+    } catch {}
+    setCopiedCode(cleanCode);
+    setTimeout(() => setCopiedCode((prev) => (prev === cleanCode ? null : prev)), 2500);
+    onSelectCouponCode?.(cleanCode);
+  };
+
+  const handleOfferChipClick = (offer: StoreOfferItem) => {
+    const nextFilter = activeOfferFilterId === offer.id ? null : offer;
+    onSelectOfferFilter(nextFilter);
+    const el = document.getElementById('products-grid');
+    if (el) el.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const handleProductChipClick = (prod: any) => {
+    onSelectProduct(prod);
+  };
+
+  type TickerChip =
+    | { kind: 'offer'; key: string; offer: StoreOfferItem; badge: string; title: string }
+    | { kind: 'coupon'; key: string; coupon: StoreCouponItem; badge: string; title: string }
+    | { kind: 'product'; key: string; product: any; badge: string; title: string };
+
+  const baseChips: TickerChip[] = [
     ...activeOffers.map((o) => ({
-      label: o.discountStr || o.title,
-      sub: o.title,
+      kind: 'offer' as const,
+      key: `offer-${o.id}`,
+      offer: o,
+      badge: o.discountStr || (o.type === 'percentage' ? `خصم ${o.discountValue}%` : 'عرض خاص'),
+      title: o.title,
+    })),
+    ...activeCoupons.map((c) => ({
+      kind: 'coupon' as const,
+      key: `coupon-${c.id}`,
+      coupon: c,
+      badge: formatCouponBadge(c),
+      title: `كود خصم: ${c.code}`,
     })),
     ...discountedProducts.map((p) => {
       const pct = Math.max(
@@ -60,74 +112,141 @@ export default function OffersSidebar({
         Math.round((1 - Number(p.price) / Number(p.comparePrice)) * 100)
       );
       return {
-        label: `خصم ${pct}%`,
-        sub: p.name,
+        kind: 'product' as const,
+        key: `prod-${p.id}`,
+        product: p,
+        badge: `وفر ${pct}%`,
+        title: p.name,
       };
     }),
   ];
 
-  useEffect(() => {
-    if (!visible || tickerItems.length <= 1) return;
-    const timer = setInterval(() => {
-      setTickerIndex((prev) => (prev + 1) % tickerItems.length);
-    }, 3200);
-    return () => clearInterval(timer);
-  }, [visible, tickerItems.length]);
-
-  if (!visible || totalDealsCount === 0) {
-    return null;
+  // Repeat chips inside each half so even 1 coupon fills wide desktop screens seamlessly
+  const repeatCount = Math.max(1, Math.ceil(6 / Math.max(1, baseChips.length)));
+  const marqueeHalf: TickerChip[] = [];
+  for (let i = 0; i < repeatCount; i++) {
+    marqueeHalf.push(...baseChips);
   }
 
-  const currentTicker = tickerItems[tickerIndex % Math.max(1, tickerItems.length)] || {
-    label: 'عروض خاصة',
-    sub: '',
+  const renderChip = (chip: TickerChip, idx: number, suffix: string) => {
+    if (chip.kind === 'offer') {
+      const isSelected = activeOfferFilterId === chip.offer.id;
+      return (
+        <button
+          key={`${chip.key}-${suffix}-${idx}`}
+          type="button"
+          dir="rtl"
+          onClick={() => handleOfferChipClick(chip.offer)}
+          className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold shrink-0 transition-all border ${
+            isSelected
+              ? 'bg-white text-slate-900 border-white shadow-sm'
+              : 'bg-black/25 hover:bg-black/40 text-white border-white/25'
+          }`}
+        >
+          <Flame className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-rose-500' : 'text-amber-300'}`} />
+          <span>{chip.title}</span>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+              isSelected ? 'bg-rose-500 text-white' : 'bg-white/20 text-amber-200'
+            }`}
+          >
+            {chip.badge}
+          </span>
+        </button>
+      );
+    }
+
+    if (chip.kind === 'coupon') {
+      const isCopied = copiedCode === chip.coupon.code.toUpperCase();
+      return (
+        <button
+          key={`${chip.key}-${suffix}-${idx}`}
+          type="button"
+          dir="rtl"
+          onClick={() => handleCopyCoupon(chip.coupon.code)}
+          className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold shrink-0 transition-all border ${
+            isCopied
+              ? 'bg-emerald-400 text-slate-950 border-white shadow-sm'
+              : 'bg-white/15 hover:bg-white/25 text-white border-white/30'
+          }`}
+          title="اضغط لنسخ كود الخصم"
+        >
+          <Ticket className={`w-3.5 h-3.5 shrink-0 ${isCopied ? 'text-slate-900' : 'text-amber-300'}`} />
+          <span className="font-mono font-black tracking-wide">{chip.coupon.code}</span>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${isCopied ? 'bg-slate-900 text-white' : 'bg-black/25 text-amber-200'}`}>
+            {isCopied ? 'تم النسخ ✓' : chip.badge}
+          </span>
+        </button>
+      );
+    }
+
+    return (
+      <button
+        key={`${chip.key}-${suffix}-${idx}`}
+        type="button"
+        dir="rtl"
+        onClick={() => handleProductChipClick(chip.product)}
+        className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold shrink-0 transition-all border bg-black/25 hover:bg-black/40 text-white border-white/25"
+      >
+        <Tag className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+        <span className="max-w-[160px] truncate">{chip.title}</span>
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-400/25 text-emerald-200">
+          {chip.badge}
+        </span>
+      </button>
+    );
   };
 
   return (
     <>
-      {/* Animated Floating Side Ribbon (Fixed Right Edge — RTL Native) */}
-      <div className="fixed right-0 top-1/2 -translate-y-1/2 z-40 flex items-center select-none pointer-events-none">
-        <button
-          type="button"
-          onClick={() => setIsOpen(true)}
-          aria-label="عرض العروض والخصومات المتاحة"
-          className="pointer-events-auto group relative flex flex-col items-center gap-2 py-3.5 px-2 sm:px-2.5 rounded-l-2xl text-white shadow-2xl border-y border-l border-white/25 overflow-hidden transition-all duration-300 hover:pr-3.5 active:scale-95 animate-in slide-in-from-right duration-500"
-          style={{
-            background: `linear-gradient(180deg, ${primaryColor}, ${secondaryColor})`,
-            boxShadow: `0 12px 32px -6px ${primaryColor}70`,
-          }}
-        >
-          {/* Animated Shimmer Sweep */}
-          <span className="absolute inset-0 bg-gradient-to-b from-transparent via-white/30 to-transparent animate-offers-shimmer pointer-events-none" />
+      {/* Edge-to-Edge Horizontal Animated Offers & Coupons Marquee (Directly between Cover & Navigation Bar) */}
+      <section
+        aria-label="شريط العروض والخصومات والكوبونات المتحرك"
+        className="offers-marquee-box w-full relative overflow-hidden border-y border-white/20 text-white shadow-md select-none"
+        style={{
+          background: `linear-gradient(90deg, ${primaryColor}, ${secondaryColor})`,
+        }}
+      >
+        <span className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-white/15 to-transparent" />
 
-          {/* Pulsing Count Badge */}
-          <span className="relative z-10 flex items-center justify-center w-7 h-7 rounded-xl bg-white text-slate-900 font-black text-xs shadow-md">
-            <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
-            <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500" />
-            {totalDealsCount}
-          </span>
+        <div className="relative z-10 flex items-center w-full py-2 sm:py-2.5">
+          {/* Pinned Right Action Pill */}
+          <button
+            type="button"
+            onClick={() => setIsOpen(true)}
+            className="shrink-0 mr-2 sm:mr-4 ml-2 px-2.5 sm:px-3 py-1 rounded-full bg-white text-slate-900 text-[10px] sm:text-xs font-black shadow-sm flex items-center gap-1.5 hover:scale-[1.03] active:scale-95 transition-transform z-20"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-500 animate-pulse" />
+            <span className="hidden xs:inline">العروض والكوبونات</span>
+            <span className="xs:hidden">العروض</span>
+            <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black">
+              {totalDealsCount}
+            </span>
+          </button>
 
-          {/* Vertical Animated Label + Rotating Discount Snippet */}
-          <div className="relative z-10 flex flex-col items-center gap-1 py-1">
-            <Flame className="w-4 h-4 text-amber-300 animate-bounce" />
-            <span
-              className="text-[11px] font-black tracking-wide whitespace-nowrap"
-              style={{ writingMode: 'vertical-rl' }}
-            >
-              العروض والخصومات
-            </span>
-            <span
-              key={tickerIndex}
-              className="text-[10px] font-bold bg-black/25 px-1.5 py-1 rounded-lg max-h-24 overflow-hidden text-amber-200 animate-fadeIn whitespace-nowrap"
-              style={{ writingMode: 'vertical-rl' }}
-            >
-              {currentTicker.label}
-            </span>
+          {/* Edge-to-Edge Scrolling Marquee Viewport */}
+          <div className="flex-1 min-w-0 overflow-hidden" dir="ltr">
+            <div className="flex w-max animate-offers-marquee items-center">
+              <div className="flex items-center gap-2.5 sm:gap-3 px-2 shrink-0">
+                {marqueeHalf.map((chip, idx) => renderChip(chip, idx, 'a'))}
+              </div>
+              <div className="flex items-center gap-2.5 sm:gap-3 px-2 shrink-0" aria-hidden="true">
+                {marqueeHalf.map((chip, idx) => renderChip(chip, idx, 'b'))}
+              </div>
+            </div>
           </div>
 
-          <ChevronLeft className="relative z-10 w-4 h-4 text-white/90 group-hover:-translate-x-0.5 transition-transform" />
-        </button>
-      </div>
+          {/* Quick Details Trigger on Left Edge */}
+          <button
+            type="button"
+            onClick={() => setIsOpen(true)}
+            className="hidden sm:inline-flex shrink-0 ml-3 mr-1 px-2.5 py-1 rounded-full bg-black/25 hover:bg-black/40 border border-white/25 text-[10px] font-bold text-white items-center gap-1 transition-colors z-20"
+          >
+            <span>عرض التفاصيل</span>
+            <ChevronLeft className="w-3 h-3" />
+          </button>
+        </div>
+      </section>
 
       {/* Backdrop Overlay */}
       {isOpen && (
@@ -137,14 +256,13 @@ export default function OffersSidebar({
         />
       )}
 
-      {/* Animated Slide-Out Offers & Discounts Sidebar Panel */}
+      {/* Slide-Out Full Deals & Coupons Summary Drawer */}
       <aside
-        aria-label="الشريط الجانبي للعروض والخصومات"
+        aria-label="تفاصيل العروض والخصومات والكوبونات"
         className={`fixed top-0 right-0 bottom-0 z-50 w-[88vw] max-w-sm bg-white dark:bg-slateDark-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col transition-transform duration-300 ease-out ${
           isOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none'
         }`}
       >
-        {/* Header Banner */}
         <div
           className="p-5 text-white relative overflow-hidden shrink-0"
           style={{
@@ -157,120 +275,158 @@ export default function OffersSidebar({
                 <Sparkles className="w-3 h-3 text-amber-300 animate-pulse" />
                 <span>مفعّل الآن ({totalDealsCount})</span>
               </div>
-              <h3 className="text-base sm:text-lg font-black">العروض والخصومات الحصرية</h3>
+              <h3 className="text-base sm:text-lg font-black">العروض والخصومات والكوبونات</h3>
               <p className="text-[11px] text-white/85">
                 {isServiceStore
-                  ? 'عروض سارية على الباقات والخدمات الاستشارية'
-                  : 'أقوى العروض والخصومات النشطة حالياً في المتجر'}
+                  ? 'اختر العرض أو انسخ كود الخصم لتفعيله فوراً على خدماتك'
+                  : 'استفد من العروض وكوبونات الخصم المتاحة قبل انتهاء المدة'}
               </p>
             </div>
             <button
               type="button"
               onClick={() => setIsOpen(false)}
-              className="p-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white transition-colors shrink-0"
-              aria-label="إغلاق شريط العروض"
+              className="p-2 rounded-xl bg-white/20 hover:bg-white/30 text-white transition-colors shrink-0"
+              aria-label="إغلاق لوحة العروض"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Scrollable Deals List */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-5 text-right">
-          {/* Active Offer Filter Reset Pill */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-right">
           {activeOfferFilterId && (
             <button
               type="button"
-              onClick={() => {
-                onSelectOfferFilter(null);
-                setIsOpen(false);
-              }}
-              className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-between"
+              onClick={() => onSelectOfferFilter(null)}
+              className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-between hover:bg-slate-200 transition-colors"
             >
-              <span>إلغاء تصفية العرض والعودة للكل</span>
+              <span>إلغاء فلتر العرض الحالي</span>
               <X className="w-3.5 h-3.5" />
             </button>
           )}
 
-          {/* Promotional Offers from Merchant Offers Engine */}
-          {activeOffers.length > 0 && (
-            <div className="space-y-3">
-              <div className="text-xs font-black text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <Tag className="w-4 h-4" style={{ color: primaryColor }} />
-                <span>العروض الترويجية النشطة:</span>
+          {/* Active Coupons Section */}
+          {activeCoupons.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="text-[11px] font-black text-slate-500 uppercase tracking-wide flex items-center gap-1.5">
+                <Ticket className="w-3.5 h-3.5 text-brand-500" />
+                <span>كوبونات الخصم النشطة ({activeCoupons.length})</span>
               </div>
 
-              {activeOffers.map((offer) => {
-                const matchedProducts = allProducts.filter((p) =>
-                  doesOfferApplyToProduct(offer, p.id)
-                );
-                const isFiltered = activeOfferFilterId === offer.id;
-
+              {activeCoupons.map((coupon) => {
+                const isCopied = copiedCode === coupon.code.toUpperCase();
                 return (
                   <div
-                    key={offer.id}
-                    className={`p-4 rounded-2xl border transition-all space-y-2.5 ${
-                      isFiltered
-                        ? 'border-brand-500 bg-brand-50/40 dark:bg-brand-950/30 ring-1 ring-brand-500'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 hover:border-slate-300'
-                    }`}
+                    key={coupon.id}
+                    className="p-3.5 rounded-2xl border border-dashed border-brand-300 dark:border-brand-700 bg-brand-50/40 dark:bg-brand-950/20 flex items-center justify-between gap-2.5"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-sm font-black text-slate-900 dark:text-white tracking-wider">
+                          {coupon.code}
+                        </span>
                         <span
-                          className="w-8 h-8 rounded-xl text-white flex items-center justify-center shrink-0 shadow-xs"
+                          className="px-2 py-0.5 rounded-full text-[10px] font-black text-white"
                           style={{ backgroundColor: primaryColor }}
                         >
-                          {offer.type === 'percentage' ? (
-                            <Zap className="w-4 h-4" />
-                          ) : (
-                            <Gift className="w-4 h-4" />
-                          )}
+                          {formatCouponBadge(coupon)}
                         </span>
-                        <h4 className="font-black text-xs sm:text-sm text-slate-900 dark:text-white leading-snug">
-                          {offer.title}
-                        </h4>
                       </div>
-                      <span className="px-2.5 py-1 rounded-full bg-rose-500 text-white text-[10px] font-black shrink-0 shadow-xs">
-                        {offer.discountStr ||
-                          (offer.type === 'percentage'
-                            ? `خصم ${offer.discountValue}%`
-                            : `خصم ${offer.discountValue}`)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                      <span>
-                        {offer.scopeType === 'all'
-                          ? `يشمل كافة العناصر (${matchedProducts.length})`
-                          : `يشمل (${matchedProducts.length}) عناصر مختارة`}
-                      </span>
-                      {offer.endDate && (
-                        <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-bold">
+                      {coupon.expiry && (
+                        <div className="text-[10px] text-slate-500 flex items-center gap-1">
                           <Clock className="w-3 h-3" />
-                          <span>
-                            حتى{' '}
-                            {new Date(offer.endDate).toLocaleDateString('ar-EG')}
-                          </span>
-                        </span>
+                          <span>صالح حتى: {new Date(coupon.expiry).toLocaleDateString('ar-YE')}</span>
+                        </div>
                       )}
                     </div>
 
                     <button
                       type="button"
-                      onClick={() => {
-                        onSelectOfferFilter(offer);
-                        setIsOpen(false);
-                        if (typeof document !== 'undefined') {
-                          document
-                            .getElementById('products-grid')
-                            ?.scrollIntoView({ behavior: 'smooth' });
-                        }
-                      }}
-                      className="w-full py-2 px-3 rounded-xl text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all active:scale-95"
-                      style={{ backgroundColor: primaryColor }}
+                      onClick={() => handleCopyCoupon(coupon.code)}
+                      className={`px-3 py-2 rounded-xl text-[11px] font-bold flex items-center gap-1.5 shrink-0 transition-all ${
+                        isCopied
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white hover:border-brand-400'
+                      }`}
                     >
-                      <span>عرض العناصر المشمولة بالعرض</span>
+                      {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{isCopied ? 'تم النسخ' : 'نسخ'}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Active Custom Offers */}
+          {activeOffers.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="text-[11px] font-black text-slate-500 uppercase tracking-wide flex items-center gap-1.5">
+                <Flame className="w-3.5 h-3.5 text-rose-500" />
+                <span>العروض الترويجية النشطة ({activeOffers.length})</span>
+              </div>
+
+              {activeOffers.map((offer) => {
+                const isSelected = activeOfferFilterId === offer.id;
+                const matchingCount = allProducts.filter((p) =>
+                  doesOfferApplyToProduct(offer, p.id)
+                ).length;
+
+                return (
+                  <div
+                    key={offer.id}
+                    className={`p-3.5 rounded-2xl border transition-all space-y-2.5 ${
+                      isSelected
+                        ? 'border-brand-500 bg-brand-50/50 dark:bg-brand-950/30 ring-1 ring-brand-500/40'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-2 flex-wrap">
+                        <h4 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
+                          {offer.title}
+                        </h4>
+                        <span
+                          className="px-2.5 py-1 rounded-xl text-white text-[10px] font-black shadow-xs max-w-full leading-snug"
+                          style={{ backgroundColor: primaryColor }}
+                        >
+                          {offer.discountStr ||
+                            (offer.type === 'percentage' ? `خصم ${offer.discountValue}%` : 'عرض خاص')}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                        <Tag className="w-3 h-3 text-emerald-500 shrink-0" />
+                        <span>
+                          {offer.scopeType === 'all'
+                            ? `يسري على كافة ${isServiceStore ? 'الخدمات' : 'المنتجات'} (${matchingCount})`
+                            : `يسري على ${matchingCount} ${isServiceStore ? 'خدمة' : 'منتج'}`}
+                        </span>
+                      </div>
+                    </div>
+
+                    {offer.endDate && (
+                      <div className="text-[10px] text-amber-700 dark:text-amber-400 flex items-center gap-1 font-semibold">
+                        <Clock className="w-3 h-3" />
+                        <span>ينتهي العرض: {offer.endDate}</span>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectOfferFilter(isSelected ? null : offer);
+                        setIsOpen(false);
+                        const el = document.getElementById('products-grid');
+                        if (el) el.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                      className="w-full py-2 px-3 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition-all active:scale-95"
+                      style={{ backgroundColor: isSelected ? '#334155' : primaryColor }}
+                    >
+                      <span>
+                        {isSelected
+                          ? 'عرض كل الأقسام'
+                          : `استعراض ${isServiceStore ? 'الخدمات' : 'المنتجات'} المشمولة`}
+                      </span>
                       <ArrowLeft className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -279,75 +435,62 @@ export default function OffersSidebar({
             </div>
           )}
 
-          {/* Product-Level Price Discounts (comparePrice > price) */}
+          {/* Discounted Products / Services */}
           {discountedProducts.length > 0 && (
-            <div className="space-y-3 pt-1">
-              <div className="text-xs font-black text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <Flame className="w-4 h-4 text-rose-500" />
-                <span>تخفيضات مباشرة على الأسعار:</span>
+            <div className="space-y-2.5 pt-1">
+              <div className="text-[11px] font-black text-slate-500 uppercase tracking-wide flex items-center gap-1.5">
+                <Tag className="w-3.5 h-3.5 text-emerald-500" />
+                <span>
+                  {isServiceStore ? 'خدمات بسعر مخفض' : 'منتجات عليها خصم'} ({discountedProducts.length})
+                </span>
               </div>
 
-              <div className="space-y-2.5">
-                {discountedProducts.map((prod) => {
-                  const pct = Math.max(
-                    1,
-                    Math.round(
-                      (1 - Number(prod.price) / Number(prod.comparePrice)) * 100
-                    )
-                  );
-                  return (
-                    <button
-                      key={prod.id}
-                      type="button"
-                      onClick={() => {
-                        setIsOpen(false);
-                        onSelectProduct(prod);
-                      }}
-                      className="w-full text-right p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/50 hover:border-brand-400 flex items-center gap-3 transition-all group"
-                    >
+              {discountedProducts.map((prod) => {
+                const pct = Math.max(
+                  1,
+                  Math.round((1 - Number(prod.price) / Number(prod.comparePrice)) * 100)
+                );
+                return (
+                  <button
+                    key={prod.id}
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false);
+                      onSelectProduct(prod);
+                    }}
+                    className="w-full p-2.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/50 hover:border-brand-400 transition-all flex items-center gap-3 text-right group"
+                  >
+                    <div className="w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center">
                       {prod.images?.[0] ? (
-                        <img
-                          src={prod.images[0]}
-                          alt={prod.name}
-                          className="w-12 h-12 rounded-xl object-cover shrink-0 border border-slate-100 dark:border-slate-700"
-                        />
+                        <img src={prod.images[0]} alt={prod.name} className="w-full h-full object-cover" />
+                      ) : isServiceStore ? (
+                        <Briefcase className="w-6 h-6 opacity-70" style={{ color: primaryColor }} />
                       ) : (
-                        <div
-                          className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
-                          style={{ backgroundColor: `${primaryColor}15`, color: primaryColor }}
-                        >
-                          {isServiceStore ? (
-                            <Briefcase className="w-5 h-5" />
-                          ) : (
-                            <ShoppingBag className="w-5 h-5" />
-                          )}
-                        </div>
+                        <ShoppingBag className="w-6 h-6 opacity-70" style={{ color: primaryColor }} />
                       )}
+                    </div>
 
-                      <div className="flex-1 min-w-0">
-                        <div className="font-bold text-xs text-slate-900 dark:text-white truncate group-hover:text-brand-600">
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <h5 className="text-xs font-bold text-slate-900 dark:text-white truncate group-hover:text-brand-600 transition-colors">
                           {prod.name}
-                        </div>
-                        <div className="flex items-center gap-2 mt-1">
-                          <span
-                            className="text-xs font-black"
-                            style={{ color: primaryColor }}
-                          >
-                            {prod.price === 0 ? 'مجاناً 🎁' : formatPrice(prod.price)}
-                          </span>
-                          <span className="text-[10px] line-through text-slate-400">
-                            {formatPrice(prod.comparePrice)}
-                          </span>
-                        </div>
+                        </h5>
+                        <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[9px] font-black shrink-0">
+                          -{pct}%
+                        </span>
                       </div>
-
-                      <span className="px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-black shrink-0">
-                        -{pct}%
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-black" style={{ color: primaryColor }}>
+                          {formatPrice(Number(prod.price) || 0)}
+                        </span>
+                        <span className="text-[10px] line-through text-slate-400">
+                          {formatPrice(Number(prod.comparePrice) || 0)}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

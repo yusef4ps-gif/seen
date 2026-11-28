@@ -11,6 +11,7 @@ import {
   getStoreOffersAction, createStoreOfferAction, deleteStoreOfferAction, 
   toggleStoreOfferAction, setOffersSidebarEnabledAction, StoreOffer 
 } from '@/app/actions/offers';
+import { useMerchantStore } from '@/components/MerchantStoreContext';
 import { isStoreOfferCurrentlyActive } from '@/lib/offers-utils';
 import { Store } from '@/lib/types';
 import { formatCurrency } from '@/lib/currency-engine';
@@ -19,8 +20,9 @@ import toast from 'react-hot-toast';
 export default function MerchantOffersPage() {
   const params = useParams();
   const slug = params.slug as string;
+  const { store: contextStore } = useMerchantStore();
 
-  const [store, setStore] = useState<Store | null>(null);
+  const [store, setStore] = useState<Store | null>(contextStore);
   const [storeProducts, setStoreProducts] = useState<any[]>([]);
   const [offers, setOffers] = useState<StoreOffer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -48,8 +50,9 @@ export default function MerchantOffersPage() {
   useEffect(() => {
     async function init() {
       if (slug) {
-        setIsLoading(true);
-        const s = await getStoreBySlugAction(slug);
+        const matched = contextStore && (contextStore.slug === slug || contextStore.id === slug) ? contextStore : null;
+        if (!matched) setIsLoading(true);
+        const s = matched || await getStoreBySlugAction(slug);
         if (s) {
           setStore(s as any);
           try {
@@ -69,7 +72,7 @@ export default function MerchantOffersPage() {
       }
     }
     init();
-  }, [slug]);
+  }, [slug, contextStore?.id]);
 
   const handleToggleSidebarSetting = async () => {
     if (!store || isTogglingSidebar) return;
@@ -81,8 +84,8 @@ export default function MerchantOffersPage() {
       setSidebarEnabled(nextVal);
       toast.success(
         nextVal
-          ? 'تم تفعيل الشريط الجانبي المتحرك للعروض والخصومات في المتجر 🔥'
-          : 'تم إيقاف وإخفاء الشريط الجانبي للعروض مؤقتاً'
+          ? 'تم تفعيل الشريط المتحرك للعروض والخصومات والكوبونات أعلى المتجر 🔥'
+          : 'تم إيقاف وإخفاء شريط العروض المتحرك مؤقتاً'
       );
     } else {
       toast.error(res.error || 'تعذر تحديث الإعداد');
@@ -119,7 +122,7 @@ export default function MerchantOffersPage() {
     setIsSubmitting(false);
 
     if (res.success && res.offer) {
-      toast.success('تمت إضافة العرض وتحديث الشريط الجانبي بالمتجر! 🎉');
+      toast.success('تمت إضافة العرض وتحديث الشريط المتحرك بالمتجر! 🎉');
       setOffers([res.offer, ...offers]);
       if (activateSidebarOnCreate) {
         setSidebarEnabled(true);
@@ -232,7 +235,7 @@ export default function MerchantOffersPage() {
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-sm font-black text-slate-900 dark:text-white">
-                الشريط الجانبي المتحرك للعروض والخصومات بالمتجر
+                الشريط المتحرك للعروض والخصومات والكوبونات أعلى المتجر
               </h2>
               {sidebarEnabled ? (
                 hasLiveDeals ? (
@@ -241,7 +244,7 @@ export default function MerchantOffersPage() {
                   </span>
                 ) : (
                   <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 text-[10px] font-bold border border-amber-200 dark:border-amber-800">
-                    محفّز ومخفي تلقائياً (لا توجد عروض مفعلة حالياً) ⚪
+                    مفعّل ومخفي تلقائياً (لا توجد عروض أو كوبونات نشطة حالياً) ⚪
                   </span>
                 )
               ) : (
@@ -251,7 +254,7 @@ export default function MerchantOffersPage() {
               )}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              يظهر تلقائياً على جانب صفحة متجرك عند وجود عروض نشطة ({activeOffersCount}) أو تخفيضات مباشرة ({discountedProductsCount})، ويختفي تلقائياً عند إيقاف أو انتهاء جميع العروض.
+              يظهر الشريط أفقياً أسفل الغلاف مباشرة عند وجود عروض نشطة ({activeOffersCount}) أو تخفيضات ({discountedProductsCount}) أو كوبونات خصم فعالة، ويختفي تلقائياً عند عدم وجودها.
             </p>
           </div>
         </div>
@@ -666,10 +669,10 @@ export default function MerchantOffersPage() {
                 <div className="space-y-0.5 text-right">
                   <div className="text-xs font-black text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-emerald-600" />
-                    <span>تحفيز وإظهار الشريط الجانبي المتحرك للعروض بالمتجر</span>
+                    <span>تفعيل شريط العروض والخصومات والكوبونات المتحرك</span>
                   </div>
                   <p className="text-[10px] text-emerald-700 dark:text-emerald-400">
-                    يظهر الشريط الجانبي للعملاء عند وجود عروض نشطة ويختفي تلقائياً عند عدم وجود عروض.
+                    يظهر الشريط المتحرك أعلى صفحة المتجر أسفل الغلاف عند وجود عروض أو كوبونات خصم نشطة ويختفي تلقائياً عند عدم وجودها.
                   </p>
                 </div>
                 <input

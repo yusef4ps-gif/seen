@@ -2,10 +2,16 @@
 
 import { prisma } from '@/lib/prisma';
 import { requireStoreOwner } from '@/app/actions/auth';
+import { getCachedNotifications, setCachedNotifications } from '@/lib/server-cache';
 
 export async function getStoreNotificationsAction(storeId: string) {
   try {
     await requireStoreOwner(storeId);
+
+    const cached = getCachedNotifications(storeId);
+    if (cached) {
+      return { success: true, data: cached };
+    }
 
     // Execute all notification queries in parallel via Promise.all to cut database latency
     const [
@@ -99,20 +105,24 @@ export async function getStoreNotificationsAction(storeId: string) {
       abandonedTotal += abandonedCarts[i].total;
     }
 
+    const responseData = {
+      abandoned: {
+        count: abandonedCount,
+        total: abandonedTotal
+      },
+      lowStock: lowStockProducts,
+      storeDetails: store,
+      newOrdersCount,
+      recentNewOrders,
+      newReturnsCount,
+      systemBroadcasts: systemBroadcasts || []
+    };
+
+    setCachedNotifications(storeId, responseData, 15_000);
+
     return {
       success: true,
-      data: {
-        abandoned: {
-          count: abandonedCount,
-          total: abandonedTotal
-        },
-        lowStock: lowStockProducts,
-        storeDetails: store,
-        newOrdersCount,
-        recentNewOrders,
-        newReturnsCount,
-        systemBroadcasts: systemBroadcasts || []
-      }
+      data: responseData
     };
   } catch (error) {
     console.error('Error fetching notifications:', error);

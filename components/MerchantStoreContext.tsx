@@ -7,12 +7,16 @@ interface MerchantStoreContextValue {
   store: Store | null;
   setStore: React.Dispatch<React.SetStateAction<Store | null>>;
   plans: SubscriptionPlan[];
+  notificationsData?: any;
+  setNotificationsData?: React.Dispatch<React.SetStateAction<any>>;
 }
 
 const MerchantStoreContext = createContext<MerchantStoreContextValue>({
   store: null,
   setStore: () => {},
   plans: [],
+  notificationsData: null,
+  setNotificationsData: () => {},
 });
 
 export function MerchantStoreProvider({

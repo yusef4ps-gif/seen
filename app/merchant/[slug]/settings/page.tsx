@@ -133,6 +133,7 @@ export default function MerchantSettingsPage() {
   const [hideTrustBadges, setHideTrustBadges] = useState(false);
   const [hideBannerButtons, setHideBannerButtons] = useState(false);
   const [bannerOverlayStyle, setBannerOverlayStyle] = useState<'none' | 'light' | 'dark'>('light');
+  const [bannerFit, setBannerFit] = useState<'uncropped' | 'cover_top' | 'cover_center'>('uncropped');
   const [showPortfolio, setShowPortfolio] = useState(false);
   const [portfolioItems, setPortfolioItems] = useState<PortfolioItem[]>([]);
   const [deliveryCurrency, setDeliveryCurrency] = useState<CurrencyCode>('YER_SANAA');
@@ -275,6 +276,7 @@ export default function MerchantSettingsPage() {
               if (parsed.hideTrustBadges !== undefined) setHideTrustBadges(Boolean(parsed.hideTrustBadges));
               if (parsed.hideBannerButtons !== undefined) setHideBannerButtons(Boolean(parsed.hideBannerButtons));
               if (parsed.bannerOverlayStyle) setBannerOverlayStyle(parsed.bannerOverlayStyle);
+              if (parsed.bannerFit) setBannerFit(parsed.bannerFit);
               if (parsed.showPortfolio !== undefined) setShowPortfolio(Boolean(parsed.showPortfolio));
               if (Array.isArray(parsed.portfolioItems)) setPortfolioItems(parsed.portfolioItems);
             } catch (e) {
@@ -381,6 +383,7 @@ export default function MerchantSettingsPage() {
       hideTrustBadges,
       hideBannerButtons,
       bannerOverlayStyle,
+      bannerFit,
       showPortfolio,
       portfolioItems,
     };
@@ -1091,6 +1094,23 @@ export default function MerchantSettingsPage() {
                         <option value="none">بدون تعتيم (ألوان حقيقية 100%)</option>
                         <option value="light">تعتيم خفيف (متوازن)</option>
                         <option value="dark">تعتيم داكن (تباين عالي للنصوص)</option>
+                      </select>
+                    </div>
+
+                    {/* Banner Fit Mode */}
+                    <div className="sm:col-span-2 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-between gap-2">
+                      <div className="text-right">
+                        <div className="text-xs font-bold text-slate-800 dark:text-slate-200">ملاءمة صورة الغلاف (لابتوب وجوال)</div>
+                        <div className="text-[10px] text-slate-500">منع قص الرأس أو أطراف التصميم على الشاشات العريضة</div>
+                      </div>
+                      <select
+                        value={bannerFit}
+                        onChange={(e) => setBannerFit(e.target.value as any)}
+                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold outline-none shrink-0"
+                      >
+                        <option value="uncropped">إظهار الغلاف كاملاً بدون قص (موصى به)</option>
+                        <option value="cover_top">ملء العرض مع حماية أعلى الصورة/الرأس</option>
+                        <option value="cover_center">ملء العرض بالتوسيط التقليدي</option>
                       </select>
                     </div>
                   </div>

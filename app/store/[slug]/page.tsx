@@ -2,6 +2,7 @@ import StorefrontClient from './StorefrontClient';
 import { getStoreBySlugAction, getProductsByStoreAction } from '@/app/actions/store';
 import { getPublishedReviewsAction } from '@/app/actions/review';
 import { getCurrentCustomerAction } from '@/app/actions/customer-auth';
+import { getActiveStoreCouponsAction } from '@/app/actions/coupon';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,9 +22,10 @@ export default async function CustomerStorefrontPage({
     return <StorefrontClient initialStore={null} serverFetched={true} />;
   }
 
-  const [products, reviewsRes, rawCustomer] = await Promise.all([
+  const [products, reviewsRes, coupons, rawCustomer] = await Promise.all([
     getProductsByStoreAction(store.id),
     getPublishedReviewsAction(store.id),
+    getActiveStoreCouponsAction(store.id).catch(() => []),
     getCurrentCustomerAction().catch(() => null),
   ]);
 
@@ -37,6 +39,7 @@ export default async function CustomerStorefrontPage({
       initialReviews={serializeForClient(
         reviewsRes?.success && Array.isArray(reviewsRes.data) ? reviewsRes.data : []
       )}
+      initialCoupons={serializeForClient(Array.isArray(coupons) ? coupons : [])}
       initialCustomer={initialCustomer ? serializeForClient(initialCustomer) : null}
       serverFetched={true}
     />
