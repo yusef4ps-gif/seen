@@ -5,11 +5,13 @@ import { revalidatePath } from 'next/cache';
 import { requireStoreOwner } from '@/app/actions/auth';
 import { getCachedCoupons, setCachedCoupons, invalidateCachedCoupons } from '@/lib/server-cache';
 
-export async function getActiveStoreCouponsAction(storeId: string) {
+export async function getActiveStoreCouponsAction(storeId: string, forceFresh = false) {
   if (!storeId) return [];
-  const cached = getCachedCoupons(storeId);
-  if (cached) {
-    return cached;
+  if (!forceFresh) {
+    const cached = getCachedCoupons(storeId);
+    if (cached) {
+      return cached;
+    }
   }
 
   try {
@@ -32,7 +34,7 @@ export async function getActiveStoreCouponsAction(storeId: string) {
       },
       orderBy: { createdAt: 'desc' },
     });
-    setCachedCoupons(storeId, coupons, 60_000);
+    setCachedCoupons(storeId, coupons, 5_000);
     return coupons;
   } catch (error) {
     console.error('Error fetching active store coupons:', error);

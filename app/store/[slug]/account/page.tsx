@@ -261,10 +261,21 @@ export default function CustomerAccountPage() {
     return list;
   }, [orders, isServiceStore, productById]);
 
-  const digitalItems = React.useMemo(
-    () => portalItems.filter((it) => Boolean(it.digitalFileUrl)),
-    [portalItems]
-  );
+  const digitalItems = React.useMemo(() => {
+    const raw = portalItems.filter((it) => Boolean(it.digitalFileUrl));
+    // Keep only the newest active/valid entry per productId so books/files are never duplicated in Library
+    const byProduct = new Map<string, CustomerPortalOrderItem>();
+    const ordered = [...raw].sort(
+      (a, b) => new Date(b.orderDate).getTime() - new Date(a.orderDate).getTime()
+    );
+    for (const item of ordered) {
+      const key = item.productId || item.name || item.uniqueId;
+      if (!byProduct.has(key)) {
+        byProduct.set(key, item);
+      }
+    }
+    return Array.from(byProduct.values());
+  }, [portalItems]);
 
   const consultationItems = React.useMemo(
     () => portalItems.filter((it) => it.kind === 'consultation'),
@@ -989,6 +1000,19 @@ export default function CustomerAccountPage() {
                             <FileText className="w-3.5 h-3.5 shrink-0" />
                             <span>ملف واحد • {getDigitalFileBadge(item.digitalFileName, item.digitalFileUrl)}</span>
                           </div>
+                          {item.isSubscription && item.expiresAt && (
+                            <div
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block ${
+                                item.isExpired
+                                  ? 'bg-rose-500/15 text-rose-500'
+                                  : 'bg-emerald-500/15 text-emerald-500'
+                              }`}
+                            >
+                              {item.isExpired
+                                ? 'انتهى الاشتراك ⏳'
+                                : `نشط حتى ${new Date(item.expiresAt).toLocaleDateString('ar-EG')}`}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -1001,7 +1025,7 @@ export default function CustomerAccountPage() {
                         >
                           عرض الملفات
                         </button>
-                        {item.canDownload && item.digitalFileUrl && (
+                        {item.canDownload && item.digitalFileUrl ? (
                           <a
                             href={item.digitalFileUrl}
                             download={item.digitalFileName || 'ملف_رقمي'}
@@ -1013,7 +1037,15 @@ export default function CustomerAccountPage() {
                           >
                             <Download className="w-4 h-4" />
                           </a>
-                        )}
+                        ) : item.isExpired ? (
+                          <Link
+                            href={`/store/${slug}`}
+                            className="px-3 py-2 rounded-xl text-[11px] font-bold text-white shrink-0"
+                            style={{ backgroundColor: primaryColor }}
+                          >
+                            تجديد 🔄
+                          </Link>
+                        ) : null}
                       </div>
                     </div>
                   ))}
@@ -1089,6 +1121,14 @@ export default function CustomerAccountPage() {
                           <Download className="w-4 h-4" />
                           <span>تحميل</span>
                         </a>
+                      ) : selectedDigitalItem.isExpired ? (
+                        <Link
+                          href={`/store/${slug}`}
+                          className="text-[11px] text-rose-500 bg-rose-500/10 px-3 py-2 rounded-xl border border-rose-500/30 flex items-center gap-1.5 font-bold hover:opacity-85 shrink-0"
+                        >
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          <span>انتهت مدة الاشتراك — جدّد من المتجر ←</span>
+                        </Link>
                       ) : (
                         <div className="text-[11px] text-amber-600 dark:text-amber-300 bg-amber-500/10 px-3 py-2 rounded-xl border border-amber-500/25 flex items-center gap-1.5 font-bold">
                           <Lock className="w-3.5 h-3.5 shrink-0" />
@@ -1285,6 +1325,19 @@ export default function CustomerAccountPage() {
                               <div className="text-[11px] mt-0.5" style={{ color: palette.textMuted }}>
                                 {item.orderNumber?.startsWith('#') ? item.orderNumber : `#${item.orderNumber}`} • {new Date(item.orderDate).toLocaleDateString('ar-EG')}
                               </div>
+                              {item.isSubscription && item.expiresAt && (
+                                <div
+                                  className={`mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full inline-block ${
+                                    item.isExpired
+                                      ? 'bg-rose-500/15 text-rose-500'
+                                      : 'bg-emerald-500/15 text-emerald-500'
+                                  }`}
+                                >
+                                  {item.isExpired
+                                    ? 'انتهى الاشتراك ⏳'
+                                    : `نشط حتى ${new Date(item.expiresAt).toLocaleDateString('ar-EG')}`}
+                                </div>
+                              )}
                             </div>
                           </div>
                           <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 ${statusBadge.className}`}>

@@ -206,6 +206,12 @@ export interface PortfolioItem {
   externalUrl?: string;
 }
 
+export interface StoreFeaturePermissions {
+  marketingPixels?: boolean;
+  legalPages?: boolean;
+  aiAdvisor?: boolean;
+}
+
 export interface ThemeConfig {
   presetId: 'fashion-luxury' | 'tech-modern' | 'yemen-roastery' | 'minimal-clean' | 'perfume-beauty' | 'sweets-delights' | 'service-expert' | string;
   storeType?: 'PHYSICAL' | 'SERVICE' | 'DIGITAL';
@@ -216,6 +222,7 @@ export interface ThemeConfig {
   bannerOverlayStyle?: 'none' | 'light' | 'dark';
   showPortfolio?: boolean;
   portfolioItems?: PortfolioItem[];
+  permissions?: StoreFeaturePermissions;
   colors: {
     primary: string;       // Primary brand button & active color
     secondary: string;     // Accent & highlight
@@ -287,6 +294,8 @@ export interface Store {
     packaging?: boolean;
     whatsapp?: boolean;
     aiAdvisor?: boolean;
+    marketingPixels?: boolean;
+    legalPages?: boolean;
   };
   createdAt: string;
 }
@@ -363,6 +372,8 @@ export const AVAILABLE_FEATURES = [
   { id: 'ai_advisor', name: 'مستشار الذكاء الاصطناعي' },
   { id: 'theme_builder', name: 'تخصيص الواجهة والمحتوى' },
   { id: 'settings', name: 'إعدادات المتجر والمحافظ' },
+  { id: 'marketing_pixels', name: 'التسويق والبكسلات' },
+  { id: 'legal_pages', name: 'الصفحات القانونية' },
   { id: 'subscription', name: 'الاشتراكات والباقات' },
   { id: 'coupons', name: 'كوبونات التخفيض' },
   { id: 'offers', name: 'العروض الخاصة' },

@@ -7,12 +7,13 @@ import {
   Sparkles, Filter, AlertCircle, Calendar, CheckCircle2, Ban, Eye, EyeOff
 } from 'lucide-react';
 import { getStoreBySlugAction, getProductsByStoreAction } from '@/app/actions/store';
+import { getActiveStoreCouponsAction } from '@/app/actions/coupon';
 import { 
   getStoreOffersAction, createStoreOfferAction, deleteStoreOfferAction, 
   toggleStoreOfferAction, setOffersSidebarEnabledAction, StoreOffer 
 } from '@/app/actions/offers';
 import { useMerchantStore } from '@/components/MerchantStoreContext';
-import { isStoreOfferCurrentlyActive } from '@/lib/offers-utils';
+import { isStoreOfferCurrentlyActive, isStoreCouponCurrentlyActive, StoreCouponItem } from '@/lib/offers-utils';
 import { Store } from '@/lib/types';
 import { formatCurrency } from '@/lib/currency-engine';
 import toast from 'react-hot-toast';
@@ -20,14 +21,16 @@ import toast from 'react-hot-toast';
 export default function MerchantOffersPage() {
   const params = useParams();
   const slug = params.slug as string;
-  const { store: contextStore } = useMerchantStore();
+  const { store: contextStore, setStore: setContextStore } = useMerchantStore();
 
   const [store, setStore] = useState<Store | null>(contextStore);
   const [storeProducts, setStoreProducts] = useState<any[]>([]);
+  const [storeCoupons, setStoreCoupons] = useState<StoreCouponItem[]>([]);
   const [offers, setOffers] = useState<StoreOffer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [sidebarEnabled, setSidebarEnabled] = useState(true);
   const [isTogglingSidebar, setIsTogglingSidebar] = useState(false);
+  const [togglingOfferId, setTogglingOfferId] = useState<string | null>(null);
 
   // Modal & Form State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -50,29 +53,62 @@ export default function MerchantOffersPage() {
   useEffect(() => {
     async function init() {
       if (slug) {
-        const matched = contextStore && (contextStore.slug === slug || contextStore.id === slug) ? contextStore : null;
-        if (!matched) setIsLoading(true);
-        const s = matched || await getStoreBySlugAction(slug);
+        if (!store) setIsLoading(true);
+        const s = await getStoreBySlugAction(slug, true);
         if (s) {
           setStore(s as any);
+          setContextStore(s as any);
           try {
             const cfg = typeof s.themeConfig === 'string' ? JSON.parse(s.themeConfig) : (s.themeConfig || {});
             setSidebarEnabled(cfg?.offersSidebarEnabled !== false);
           } catch {
             setSidebarEnabled(true);
           }
-          const [fetchedOffers, prods] = await Promise.all([
+          const [fetchedOffers, prods, cpns] = await Promise.all([
             getStoreOffersAction(s.id),
-            getProductsByStoreAction(s.id)
+            getProductsByStoreAction(s.id, true),
+            getActiveStoreCouponsAction(s.id, true).catch(() => []),
           ]);
           setOffers(fetchedOffers);
           setStoreProducts(prods);
+          setStoreCoupons(Array.isArray(cpns) ? cpns : []);
         }
         setIsLoading(false);
       }
     }
     init();
-  }, [slug, contextStore?.id]);
+  }, [slug]);
+
+  const syncUpdatedOffersState = (nextOffers: StoreOffer[], nextSidebarEnabled?: boolean) => {
+    setOffers(nextOffers);
+    if (typeof nextSidebarEnabled === 'boolean') {
+      setSidebarEnabled(nextSidebarEnabled);
+    }
+    const updateStoreObject = (prev: Store | null): Store | null => {
+      if (!prev) return prev;
+      let cfg: any = {};
+      try {
+        cfg = typeof prev.themeConfig === 'string' ? JSON.parse(prev.themeConfig) : (prev.themeConfig || {});
+      } catch {
+        cfg = {};
+      }
+      return {
+        ...prev,
+        themeConfig: {
+          ...cfg,
+          offers: nextOffers,
+          ...(typeof nextSidebarEnabled === 'boolean' ? { offersSidebarEnabled: nextSidebarEnabled } : {}),
+        },
+      };
+    };
+    setStore(updateStoreObject);
+    setContextStore(updateStoreObject);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(`seen_store_offers_${slug}`, String(Date.now()));
+      } catch {}
+    }
+  };
 
   const handleToggleSidebarSetting = async () => {
     if (!store || isTogglingSidebar) return;
@@ -81,7 +117,8 @@ export default function MerchantOffersPage() {
     const res = await setOffersSidebarEnabledAction(store.id, nextVal);
     setIsTogglingSidebar(false);
     if (res.success) {
-      setSidebarEnabled(nextVal);
+      const nextOffers = Array.isArray((res as any).offers) ? (res as any).offers : offers;
+      syncUpdatedOffersState(nextOffers, nextVal);
       toast.success(
         nextVal
           ? 'تم تفعيل الشريط المتحرك للعروض والخصومات والكوبونات أعلى المتجر 🔥'
@@ -123,10 +160,11 @@ export default function MerchantOffersPage() {
 
     if (res.success && res.offer) {
       toast.success('تمت إضافة العرض وتحديث الشريط المتحرك بالمتجر! 🎉');
-      setOffers([res.offer, ...offers]);
-      if (activateSidebarOnCreate) {
-        setSidebarEnabled(true);
-      }
+      const nextOffers = Array.isArray((res as any).offers) ? (res as any).offers : [res.offer, ...offers];
+      syncUpdatedOffersState(
+        nextOffers,
+        typeof (res as any).sidebarEnabled === 'boolean' ? (res as any).sidebarEnabled : activateSidebarOnCreate
+      );
       setIsModalOpen(false);
       // Reset form
       setTitle('');
@@ -150,17 +188,23 @@ export default function MerchantOffersPage() {
     const res = await deleteStoreOfferAction(store.id, id);
     if (res.success) {
       toast.success('تم حذف العرض بنجاح');
-      setOffers(offers.filter(o => o.id !== id));
+      const nextOffers = Array.isArray((res as any).offers) ? (res as any).offers : offers.filter(o => o.id !== id);
+      syncUpdatedOffersState(nextOffers, (res as any).sidebarEnabled);
     } else {
       toast.error(res.error || 'فشل حذف العرض');
     }
   };
 
   const handleToggleOffer = async (id: string) => {
-    if (!store) return;
+    if (!store || togglingOfferId === id) return;
+    setTogglingOfferId(id);
     const res = await toggleStoreOfferAction(store.id, id);
+    setTogglingOfferId(null);
     if (res.success) {
-      setOffers(offers.map(o => o.id === id ? { ...o, isActive: !o.isActive } : o));
+      const nextOffers = Array.isArray((res as any).offers)
+        ? (res as any).offers
+        : offers.map(o => o.id === id ? { ...o, isActive: !o.isActive } : o);
+      syncUpdatedOffersState(nextOffers, (res as any).sidebarEnabled);
       toast.success('تم تحديث حالة تفعيل العرض');
     } else {
       toast.error(res.error || 'فشل تحديث الحالة');
@@ -190,10 +234,11 @@ export default function MerchantOffersPage() {
   if (!store) return null;
 
   const activeOffersCount = offers.filter((o) => isStoreOfferCurrentlyActive(o)).length;
+  const activeCouponsCount = storeCoupons.filter((c) => isStoreCouponCurrentlyActive(c)).length;
   const discountedProductsCount = storeProducts.filter(
     (p) => Number(p?.comparePrice) > Number(p?.price) && Number(p?.comparePrice) > 0
   ).length;
-  const hasLiveDeals = activeOffersCount > 0 || discountedProductsCount > 0;
+  const hasLiveDeals = activeOffersCount > 0 || discountedProductsCount > 0 || activeCouponsCount > 0;
 
   return (
     <div className="space-y-6 animate-fadeIn pb-20">
@@ -254,7 +299,7 @@ export default function MerchantOffersPage() {
               )}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              يظهر الشريط أفقياً أسفل الغلاف مباشرة عند وجود عروض نشطة ({activeOffersCount}) أو تخفيضات ({discountedProductsCount}) أو كوبونات خصم فعالة، ويختفي تلقائياً عند عدم وجودها.
+              يظهر الشريط أفقياً أسفل الغلاف مباشرة عند وجود عروض نشطة ({activeOffersCount}) أو تخفيضات ({discountedProductsCount}) أو كوبونات خصم فعالة ({activeCouponsCount})، ويختفي تلقائياً عند عدم وجودها.
             </p>
           </div>
         </div>
@@ -342,8 +387,9 @@ export default function MerchantOffersPage() {
                 <div className="flex items-center justify-between mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
+                    disabled={togglingOfferId === offer.id}
                     onClick={() => handleToggleOffer(offer.id)}
-                    className={`text-xs font-bold flex items-center gap-1.5 px-3 py-1.5 rounded-xl border transition-colors ${
+                    className={`text-xs font-bold flex items-center gap-1.5 px-3 py-1.5 rounded-xl border transition-colors disabled:opacity-60 ${
                       offer.isActive
                         ? 'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 border-slate-200'
                         : 'text-emerald-600 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'

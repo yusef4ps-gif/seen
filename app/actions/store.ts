@@ -6,7 +6,8 @@ import { revalidatePath } from 'next/cache';
 import { requireAuth, requireStoreOwner, requireSuperAdmin, issueMerchantSessionCookies } from '@/app/actions/auth';
 import { sendEmail, EmailTemplates } from '@/lib/notification-engine';
 import { INITIAL_PLANS } from '@/lib/initial-data';
-import { SubscriptionPlan } from '@/lib/types';
+import { StoreFeaturePermissions, SubscriptionPlan } from '@/lib/types';
+import { isStoreFeatureAllowed, parseJsonObject } from '@/lib/store-permissions';
 import {
   getCachedStore,
   setCachedStore,
@@ -341,10 +342,12 @@ export async function invalidateStoreCache(slugOrId?: string) {
   invalidateCachedStore(slugOrId);
 }
 
-export async function getStoreBySlugAction(slug: string) {
-  const cached = getCachedStore(slug);
-  if (cached) {
-    return cached;
+export async function getStoreBySlugAction(slug: string, forceFresh = false) {
+  if (!forceFresh) {
+    const cached = getCachedStore(slug);
+    if (cached) {
+      return cached;
+    }
   }
 
   try {
@@ -378,7 +381,7 @@ export async function getStoreBySlugAction(slug: string) {
       paymentAccounts: store.paymentAccounts ? JSON.parse(store.paymentAccounts) : []
     };
 
-    setCachedStore([slug, result.slug, result.id, result.customDomain], result, 60_000);
+    setCachedStore([slug, result.slug, result.id, result.customDomain], result, 5_000);
 
     return result;
   } catch (error) {
@@ -387,10 +390,12 @@ export async function getStoreBySlugAction(slug: string) {
   }
 }
 
-export async function getProductsByStoreAction(storeId: string) {
-  const cached = getCachedProducts(storeId);
-  if (cached) {
-    return cached;
+export async function getProductsByStoreAction(storeId: string, forceFresh = false) {
+  if (!forceFresh) {
+    const cached = getCachedProducts(storeId);
+    if (cached) {
+      return cached;
+    }
   }
 
   try {
@@ -414,7 +419,7 @@ export async function getProductsByStoreAction(storeId: string) {
         digitalFileAccess: (accessTag ? accessTag.replace('digital_access:', '') : 'instant') as any,
       };
     });
-    setCachedProducts(storeId, parsed, 60_000);
+    setCachedProducts(storeId, parsed, 10_000);
     return parsed;
   } catch (error) {
     console.error('Error fetching products:', error);
@@ -457,34 +462,99 @@ export async function deleteStoreAction(storeId: string) {
 
 import { convertCurrency } from '@/lib/currency-engine';
 
+async function sanitizeMerchantStoreUpdateData(currentStore: any, rawData: any, isSuperAdmin = false) {
+  const safeData = { ...rawData };
+  const currentTheme = parseJsonObject(currentStore.themeConfig) || {};
+
+  if (safeData.themeConfig !== undefined) {
+    const incomingTheme = parseJsonObject(safeData.themeConfig) || {};
+    // Preserve offers & sidebar visibility managed exclusively by offer actions
+    if (currentTheme.offers !== undefined) {
+      incomingTheme.offers = currentTheme.offers;
+    }
+    if (currentTheme.offersSidebarEnabled !== undefined) {
+      incomingTheme.offersSidebarEnabled = currentTheme.offersSidebarEnabled;
+    }
+
+    if (!isSuperAdmin) {
+      const plans = await getPlansAction();
+      const parsedCurrentStore = {
+        ...currentStore,
+        themeConfig: currentTheme,
+        storeServices: parseJsonObject(currentStore.storeServices),
+      };
+      const canMarketing = isStoreFeatureAllowed(parsedCurrentStore, plans, 'marketing_pixels');
+      const canLegal = isStoreFeatureAllowed(parsedCurrentStore, plans, 'legal_pages');
+
+      if (currentTheme.permissions !== undefined) {
+        incomingTheme.permissions = currentTheme.permissions;
+      } else {
+        delete incomingTheme.permissions;
+      }
+      if (currentTheme.pendingPlanUpgrade !== undefined) {
+        incomingTheme.pendingPlanUpgrade = currentTheme.pendingPlanUpgrade;
+      } else {
+        delete incomingTheme.pendingPlanUpgrade;
+      }
+      if (!canLegal) {
+        if (currentTheme.legalPages !== undefined) {
+          incomingTheme.legalPages = currentTheme.legalPages;
+        } else {
+          delete incomingTheme.legalPages;
+        }
+      }
+      if (!canMarketing && safeData.marketingPixels !== undefined) {
+        safeData.marketingPixels = currentStore.marketingPixels;
+      }
+    }
+
+    safeData.themeConfig = JSON.stringify(incomingTheme);
+  } else if (!isSuperAdmin && safeData.marketingPixels !== undefined) {
+    const plans = await getPlansAction();
+    const parsedCurrentStore = {
+      ...currentStore,
+      themeConfig: currentTheme,
+      storeServices: parseJsonObject(currentStore.storeServices),
+    };
+    if (!isStoreFeatureAllowed(parsedCurrentStore, plans, 'marketing_pixels')) {
+      safeData.marketingPixels = currentStore.marketingPixels;
+    }
+  }
+
+  return safeData;
+}
+
 export async function updateStoreAction(storeId: string, data: any) {
   try {
     await requireStoreOwner(storeId);
+    const auth = await requireAuth();
     
     const currentStore = await prisma.store.findUnique({ where: { id: storeId } });
     if (!currentStore) throw new Error('Store not found');
 
-    if (data.baseCurrency && data.baseCurrency !== currentStore.baseCurrency) {
+    const safeData = await sanitizeMerchantStoreUpdateData(currentStore, data, auth.role === 'SUPER_ADMIN');
+
+    if (safeData.baseCurrency && safeData.baseCurrency !== currentStore.baseCurrency) {
       const products = await prisma.product.findMany({
         where: { storeId },
         include: { variants: true }
       });
 
       const updateOperations = products.map((product) => {
-        const newPrice = convertCurrency(product.price, currentStore.baseCurrency as any, data.baseCurrency as any, currentStore.customRates);
-        const newComparePrice = product.comparePrice ? convertCurrency(product.comparePrice, currentStore.baseCurrency as any, data.baseCurrency as any, currentStore.customRates) : null;
+        const newPrice = convertCurrency(product.price, currentStore.baseCurrency as any, safeData.baseCurrency as any, currentStore.customRates);
+        const newComparePrice = product.comparePrice ? convertCurrency(product.comparePrice, currentStore.baseCurrency as any, safeData.baseCurrency as any, currentStore.customRates) : null;
         
         return prisma.product.update({
           where: { id: product.id },
           data: {
             price: newPrice,
             comparePrice: newComparePrice,
-            baseCurrency: data.baseCurrency,
+            baseCurrency: safeData.baseCurrency,
             variants: product.variants.length > 0 ? {
               update: product.variants.map((v) => ({
                 where: { id: v.id },
                 data: {
-                  priceOverride: v.priceOverride ? convertCurrency(v.priceOverride, currentStore.baseCurrency as any, data.baseCurrency as any, currentStore.customRates) : null
+                  priceOverride: v.priceOverride ? convertCurrency(v.priceOverride, currentStore.baseCurrency as any, safeData.baseCurrency as any, currentStore.customRates) : null
                 }
               }))
             } : undefined
@@ -501,16 +571,94 @@ export async function updateStoreAction(storeId: string, data: any) {
 
     const updatedStore = await prisma.store.update({
       where: { id: storeId },
-      data,
+      data: safeData,
     });
     storeCache.clear();
     revalidatePath('/seenayhq7x');
     revalidatePath(`/merchant/${updatedStore.slug}`, 'layout');
+    revalidatePath(`/merchant/${updatedStore.slug}/settings`);
     revalidatePath(`/store/${updatedStore.slug}`, 'page');
     return { success: true, store: updatedStore };
   } catch (error: any) {
     console.error('Error updating store:', error);
     return { success: false, error: error.message };
+  }
+}
+
+export async function updateStorePermissionsAction(
+  storeId: string,
+  permissions: {
+    marketingPixels?: boolean | null;
+    legalPages?: boolean | null;
+    aiAdvisor?: boolean | null;
+  }
+) {
+  try {
+    await requireSuperAdmin();
+
+    const currentStore = await prisma.store.findFirst({
+      where: { OR: [{ id: storeId }, { slug: storeId }] },
+    });
+    if (!currentStore) {
+      return { success: false, error: 'المتجر غير موجود' };
+    }
+
+    const currentTheme = parseJsonObject(currentStore.themeConfig) || {};
+    const nextPermissions: StoreFeaturePermissions = {
+      ...(parseJsonObject(currentTheme.permissions) || {}),
+    };
+
+    const keys: (keyof StoreFeaturePermissions)[] = ['marketingPixels', 'legalPages', 'aiAdvisor'];
+    for (const key of keys) {
+      const val = permissions[key];
+      if (typeof val === 'boolean') {
+        nextPermissions[key] = val;
+      } else if (val === null) {
+        delete nextPermissions[key];
+      }
+    }
+
+    const updatedTheme: Record<string, any> = {
+      ...currentTheme,
+      permissions: nextPermissions,
+    };
+
+    if (typeof permissions.aiAdvisor === 'boolean') {
+      if (permissions.aiAdvisor) {
+        delete updatedTheme.hideAi;
+      } else {
+        updatedTheme.hideAi = true;
+      }
+    } else if (permissions.aiAdvisor === null) {
+      delete updatedTheme.hideAi;
+    }
+
+    const updatedStore = await prisma.store.update({
+      where: { id: currentStore.id },
+      data: {
+        themeConfig: JSON.stringify(updatedTheme),
+      },
+    });
+    storeCache.clear();
+
+    const parsedStore = {
+      ...updatedStore,
+      themeConfig: updatedTheme,
+      storeServices: updatedStore.storeServices ? JSON.parse(updatedStore.storeServices) : [],
+      customRates: updatedStore.customRates ? JSON.parse(updatedStore.customRates) : null,
+      paymentAccounts: updatedStore.paymentAccounts ? JSON.parse(updatedStore.paymentAccounts) : [],
+      shippingMethods: updatedStore.shippingMethods ? JSON.parse(updatedStore.shippingMethods) : [],
+    };
+
+    revalidatePath('/seenayhq7x');
+    revalidatePath(`/merchant/${updatedStore.slug}`, 'layout');
+    revalidatePath(`/merchant/${updatedStore.slug}/settings`);
+    revalidatePath(`/store/${updatedStore.slug}`, 'page');
+
+    return { success: true, store: parsedStore };
+  } catch (error: any) {
+    console.error('Error updating store permissions:', error);
+    return { success: false, error: error.message || 'تعذر تحديث صلاحيات المتجر' };
   }
 }
 
@@ -722,23 +870,49 @@ export async function getStoreCustomersAction(storeId: string) {
   }
 }
 
-export async function approveStoreRequestAction(storeId: string) {
+export async function approveStoreRequestAction(
+  storeId: string,
+  initialPermissions?: { marketingPixels?: boolean; legalPages?: boolean }
+) {
   try {
     await requireSuperAdmin();
 
+    const updatePayload: any = {
+      planStatus: 'trial',
+      planStartDate: new Date(),
+      planEndDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000), // 14 days trial
+    };
+
+    if (initialPermissions) {
+      const existingStore = await prisma.store.findUnique({ where: { id: storeId } });
+      if (existingStore) {
+        const currentTheme = parseJsonObject(existingStore.themeConfig) || {};
+        const currentPerms = parseJsonObject(currentTheme.permissions) || {};
+        const nextPerms: StoreFeaturePermissions = { ...currentPerms };
+        if (typeof initialPermissions.marketingPixels === 'boolean') {
+          nextPerms.marketingPixels = initialPermissions.marketingPixels;
+        }
+        if (typeof initialPermissions.legalPages === 'boolean') {
+          nextPerms.legalPages = initialPermissions.legalPages;
+        }
+        updatePayload.themeConfig = JSON.stringify({
+          ...currentTheme,
+          permissions: nextPerms,
+        });
+      }
+    }
+
     const store = await prisma.store.update({
       where: { id: storeId },
-      data: {
-        planStatus: 'trial',
-        planStartDate: new Date(),
-        planEndDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000), // 14 days trial
-      },
+      data: updatePayload,
       include: { owner: true }
     });
     storeCache.clear();
 
     revalidatePath('/seenayhq7x');
     revalidatePath('/seenayhq7x/requests');
+    revalidatePath(`/merchant/${store.slug}`, 'layout');
+    revalidatePath(`/merchant/${store.slug}/settings`);
 
     return { success: true, store };
   } catch (error: any) {

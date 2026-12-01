@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import 'dotenv/config';
 import { prisma } from '../lib/prisma';
+import { isStoreFeatureAllowed } from '../lib/store-permissions';
 
 const TEST_PREFIX = `__audit_test_${Date.now()}`;
 
@@ -116,6 +117,22 @@ test('DB integration: full store -> product -> variant -> coupon -> order -> ret
     assert.equal(loadedStore.orders.length, 1);
     assert.equal(loadedStore.coupons.length, 1);
     assert.equal(loadedStore.returns.length, 1);
+
+    // 6. Verify store optional settings permissions default to hidden and persist overrides cleanly
+    assert.equal(isStoreFeatureAllowed(loadedStore as any, [], 'marketing_pixels'), false);
+    assert.equal(isStoreFeatureAllowed(loadedStore as any, [], 'legal_pages'), false);
+
+    const updatedWithPerms = await prisma.store.update({
+      where: { id: store.id },
+      data: {
+        themeConfig: JSON.stringify({
+          permissions: { marketingPixels: true, legalPages: false },
+          legalPages: { privacy: 'سياسة خاصة مخفية عن التاجر حتى الإتاحة' },
+        }),
+      },
+    });
+    assert.equal(isStoreFeatureAllowed(updatedWithPerms as any, [], 'marketing_pixels'), true);
+    assert.equal(isStoreFeatureAllowed(updatedWithPerms as any, [], 'legal_pages'), false);
   } finally {
     if (storeId) {
       await prisma.store.delete({ where: { id: storeId } }).catch(() => {});

@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import ShareStoreModal from '@/components/ShareStoreModal';
 import CustomServiceRequestModal from '@/components/CustomServiceRequestModal';
-import { Store, Product, ProductVariant, OrderItem, CurrencyCode, PaymentMethodType, ThemeConfig } from '@/lib/types';
+import { Store, Product, ProductVariant, OrderItem, CurrencyCode, PaymentMethodType, ThemeConfig, SubscriptionPlan } from '@/lib/types';
+import { isStoreFeatureAllowed } from '@/lib/store-permissions';
 import { getStoreBySlugAction, getProductsByStoreAction } from '@/app/actions/store';
 import { createOrderAction, captureAbandonedCartAction, getCustomerOrdersAction } from '@/app/actions/order';
 import { validateCouponAction, getActiveStoreCouponsAction } from '@/app/actions/coupon';
@@ -37,6 +38,7 @@ import {
   doesOfferApplyToProduct,
   resolveStorefrontOffersData,
 } from '@/lib/offers-utils';
+import { getCustomerProductOwnershipMap } from '@/lib/customer-portal-utils';
 
 function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, legacyBannerInterval, secondaryColor, primaryColor = '#0d9488', onOpenCustomRequest, isServiceStore }: any) {
   const isService = Boolean(
@@ -124,13 +126,25 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
     if (slides.length === 0) return null;
     const isDimmed = imgClassName.includes('opacity-60');
     const resolvedClass = imgClassName.replace('opacity-60', '');
+    const isUncropped = bannerFit === 'uncropped';
+    const activeSlide = slides[currentIndex] || slides[0];
     return (
       <div 
-        className="relative overflow-hidden w-full h-full"
+        className={`relative overflow-hidden w-full ${isUncropped ? 'h-full sm:h-auto' : 'h-full'}`}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >
-        {/* Blurred Background Layer (prevents empty sides when using object-contain) */}
+        {/* Desktop/Laptop Natural-Width Sizing Anchor for Uncropped Mode (100% width, zero side bars) */}
+        {isUncropped && activeSlide?.image && (
+          <img
+            src={activeSlide.image}
+            alt=""
+            aria-hidden="true"
+            className="hidden sm:block w-full h-auto max-h-[78vh] opacity-0 pointer-events-none select-none"
+          />
+        )}
+
+        {/* Blurred Background Layer (prevents empty sides for portrait/ultra-tall images) */}
         {slides.map((slide: any, idx: number) => (
           <img
             key={`bg-${idx}`}
@@ -141,13 +155,17 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
           />
         ))}
 
-        {/* Foreground Image Layer (object-contain prevents cropping) */}
+        {/* Foreground Image Layer */}
         {slides.map((slide: any, idx: number) => (
           <img
             key={idx}
             src={slide.image}
             alt={`Slide ${idx + 1}`}
-            className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${resolvedClass} ${idx === currentIndex ? 'z-10' : 'z-0'}`}
+            className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
+              isUncropped
+                ? 'w-full h-full object-cover object-top sm:object-contain sm:object-center'
+                : resolvedClass
+            } ${idx === currentIndex ? 'z-10' : 'z-0'}`}
             style={{ opacity: idx === currentIndex ? (isDimmed ? 0.6 : 1) : 0 }}
           />
         ))}
@@ -167,9 +185,13 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
     );
   };
 
+  const uncroppedSectionHeight = bannerFit === 'uncropped' && slides.length > 0
+    ? 'h-[250px] sm:h-auto sm:min-h-[300px]'
+    : 'h-[250px] sm:h-[360px] lg:h-[440px]';
+
   if (presetId === 'tech-modern') {
     return (
-      <section className="relative w-full h-[250px] sm:h-[360px] lg:h-[440px] bg-slate-950 overflow-hidden">
+      <section className={`relative w-full ${uncroppedSectionHeight} bg-slate-950 overflow-hidden`}>
         {renderSliderImages(heroFitClass)}
         <div className="absolute inset-0 bg-slate-950/40" />
         <div className="absolute inset-0 bg-gradient-to-l from-slate-950 via-slate-900/80 to-transparent pointer-events-none" />
@@ -201,7 +223,7 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
 
   if (presetId === 'yemen-roastery') {
     return (
-      <section className="relative w-full h-[250px] sm:h-[360px] lg:h-[440px] bg-[#2a1306] overflow-hidden">
+      <section className={`relative w-full ${uncroppedSectionHeight} bg-[#2a1306] overflow-hidden`}>
         {renderSliderImages(heroFitClass)}
         <div className="absolute inset-0 bg-[#2a1306]/20" />
         <div className="absolute inset-0 bg-gradient-to-t from-[#1a0b02] via-[#2a1306]/50 to-transparent pointer-events-none" />
@@ -248,36 +270,59 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
       } catch {}
     }
     const coverImage = resolvedBanner || parsedThemeConfig?.bannerUrl || (slides[0]?.image) || null;
+    const isDesktopNaturalUncropped = bannerFit === 'uncropped' && Boolean(coverImage);
     const serviceImgClass =
       bannerFit === 'cover_center'
         ? 'object-cover object-center'
         : bannerFit === 'cover_top'
         ? 'object-cover object-top'
-        : 'object-cover object-top sm:object-contain sm:object-center';
+        : 'object-cover object-top';
 
     return (
-      <section id="about-section" className="relative w-full bg-slate-950 text-white pt-8 sm:pt-10 pb-3 sm:pb-5 px-3 sm:px-8 overflow-hidden min-h-[250px] sm:min-h-[400px] lg:min-h-[460px] flex flex-col justify-between">
+      <section
+        id="about-section"
+        className={`relative w-full bg-slate-950 text-white overflow-hidden ${
+          isDesktopNaturalUncropped
+            ? 'min-h-[250px] sm:min-h-0 pt-8 pb-3 px-3 sm:p-0 flex flex-col justify-between sm:block'
+            : 'pt-8 sm:pt-10 pb-3 sm:pb-5 px-3 sm:px-8 min-h-[250px] sm:min-h-[400px] lg:min-h-[460px] flex flex-col justify-between'
+        }`}
+      >
         {/* Background Cover Image with High-Readability Overlay */}
         {coverImage ? (
           <>
-            {bannerFit === 'uncropped' && (
+            {isDesktopNaturalUncropped ? (
+              <>
+                {/* Mobile view (< sm): keeps full-bleed 250px+ cover with head/top protected */}
+                <img
+                  src={coverImage}
+                  alt={store.name}
+                  className="sm:hidden absolute inset-0 w-full h-full object-cover object-top scale-100"
+                />
+                {/* Laptop / Desktop view (>= sm): natural aspect ratio so full design spans 100% width with zero side bars & zero cropping */}
+                <img
+                  src={coverImage}
+                  alt=""
+                  aria-hidden="true"
+                  className="hidden sm:block absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45 pointer-events-none"
+                />
+                <img
+                  src={coverImage}
+                  alt={store.name}
+                  className="hidden sm:block relative z-0 w-full h-auto max-h-[82vh] object-contain mx-auto"
+                />
+              </>
+            ) : (
               <img
                 src={coverImage}
-                alt=""
-                aria-hidden="true"
-                className="hidden sm:block absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-50 pointer-events-none"
+                alt={store.name}
+                className={`absolute inset-0 w-full h-full ${serviceImgClass} scale-100`}
               />
             )}
-            <img
-              src={coverImage}
-              alt={store.name}
-              className={`absolute inset-0 w-full h-full ${serviceImgClass} scale-100`}
-            />
             {/* Configurable overlay: none = 100% natural image, light = balanced, dark = high contrast */}
             {bannerOverlayStyle !== 'none' && (
               <>
-                <div className={`absolute inset-0 ${bannerOverlayStyle === 'dark' ? 'bg-slate-950/75 backdrop-blur-[1px]' : 'bg-slate-950/35'}`} />
-                <div className={`absolute inset-0 bg-gradient-to-t ${bannerOverlayStyle === 'dark' ? 'from-slate-950 via-slate-950/60 to-slate-950/30' : 'from-slate-950/85 via-slate-950/30 to-transparent'}`} />
+                <div className={`absolute inset-0 pointer-events-none ${bannerOverlayStyle === 'dark' ? 'bg-slate-950/75 backdrop-blur-[1px]' : 'bg-slate-950/35'}`} />
+                <div className={`absolute inset-0 pointer-events-none bg-gradient-to-t ${bannerOverlayStyle === 'dark' ? 'from-slate-950 via-slate-950/60 to-slate-950/30' : 'from-slate-950/85 via-slate-950/30 to-transparent'}`} />
               </>
             )}
             {bannerOverlayStyle === 'none' && !hideBannerButtons && (
@@ -291,6 +336,9 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
           className="absolute inset-0 opacity-15 pointer-events-none" 
           style={{ backgroundImage: `radial-gradient(${primaryColor} 1px, transparent 1px)`, backgroundSize: '16px 16px' }}
         />
+
+        {/* Overlay content wrapper (flex column on mobile; pinned overlay across full natural-height cover on desktop) */}
+        <div className={isDesktopNaturalUncropped ? 'contents sm:flex sm:flex-col sm:justify-between sm:absolute sm:inset-0 sm:pt-8 sm:pb-5 sm:px-8 sm:z-10' : 'contents'}>
 
         {/* Upper/Middle Content (Optional banner text & trust badges; leaves portrait/design clean when hidden) */}
         <div className="max-w-5xl mx-auto relative z-10 text-right w-full flex-1 flex items-center">
@@ -394,6 +442,7 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
             </div>
           </div>
         )}
+        </div>
       </section>
     );
   }
@@ -412,7 +461,7 @@ function HeroSectionRenderer({ section, presetId, store, legacyBannerImages, leg
 
   // Default / Fashion Luxury Lookbook Hero
   return (
-    <section className="relative w-full h-[250px] sm:h-[360px] lg:h-[440px] bg-slate-950 overflow-hidden group">
+    <section className={`relative w-full ${uncroppedSectionHeight} bg-slate-950 overflow-hidden group`}>
       {renderSliderImages(heroFitClass)}
       <div className="absolute inset-0 bg-black/20 transition-colors group-hover:bg-black/30" />
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent pointer-events-none" />
@@ -443,6 +492,8 @@ export interface StorefrontClientProps {
   initialReviews?: any[];
   initialCoupons?: StoreCouponItem[];
   initialCustomer?: any | null;
+  initialCustomerOrders?: any[];
+  initialPlans?: SubscriptionPlan[];
   serverFetched?: boolean;
 }
 
@@ -452,6 +503,8 @@ export default function CustomerStorefrontPage({
   initialReviews = [],
   initialCoupons = [],
   initialCustomer = null,
+  initialCustomerOrders = [],
+  initialPlans = [],
   serverFetched = false,
 }: StorefrontClientProps = {}) {
   const params = useParams();
@@ -469,8 +522,28 @@ export default function CustomerStorefrontPage({
 
   // Customer Auth State
   const [currentCustomer, setCurrentCustomer] = useState<any>(initialCustomer);
+  const [customerOrders, setCustomerOrders] = useState<any[]>(initialCustomerOrders);
   const [isCustomerMenuOpen, setIsCustomerMenuOpen] = useState(false);
+  const customerMenuRef = React.useRef<HTMLDivElement>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isCustomerMenuOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (customerMenuRef.current && !customerMenuRef.current.contains(e.target as Node)) {
+        setIsCustomerMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsCustomerMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isCustomerMenuOpen]);
   const [authPromptMode, setAuthPromptMode] = useState<'login' | 'register'>('login');
   const [authPromptNote, setAuthPromptNote] = useState<string | undefined>(undefined);
   const [pendingFreeDownloadProduct, setPendingFreeDownloadProduct] = useState<Product | null>(null);
@@ -600,8 +673,9 @@ export default function CustomerStorefrontPage({
               recordCustomerVisitAction(s.id).catch(() => null);
             }
           } catch {}
-          getCustomerOrdersAction(s.id, customer.customerId, 'id')
+          getCustomerOrdersAction(s.id, customer.customerId, 'id', customer.phone || undefined)
             .then((orders) => {
+              setCustomerOrders(Array.isArray(orders) ? orders : []);
               if (orders && orders.length > 0) {
                 setCity(orders[0].city || s.city || '');
                 setAddress(orders[0].address || '');
@@ -684,7 +758,8 @@ export default function CustomerStorefrontPage({
 
         // Try to fetch last order to get city and address
         if (s) {
-          const orders = await getCustomerOrdersAction(s.id, customer.customerId, 'id');
+          const orders = await getCustomerOrdersAction(s.id, customer.customerId, 'id', customer.phone || undefined);
+          setCustomerOrders(Array.isArray(orders) ? orders : []);
           if (orders && orders.length > 0) {
             setCity(orders[0].city || s.city || '');
             setAddress(orders[0].address || '');
@@ -695,7 +770,7 @@ export default function CustomerStorefrontPage({
     loadStorefront();
   }, [slug]);
 
-  // Live Refresh on Tab Focus or Settings Update (throttled to prevent redundant reloads)
+  // Live Refresh on Tab Focus, Back Navigation (BFCache), or Offers/Settings Update
   useEffect(() => {
     if (!slug) return;
     let lastRefreshAt = Date.now();
@@ -703,16 +778,16 @@ export default function CustomerStorefrontPage({
 
     const handleRefresh = async (force = false) => {
       const now = Date.now();
-      if (isRefreshing || (!force && now - lastRefreshAt < 60000)) return;
+      if (isRefreshing || (!force && now - lastRefreshAt < 2000)) return;
       isRefreshing = true;
       lastRefreshAt = now;
       try {
-        const s = await getStoreBySlugAction(slug);
+        const s = await getStoreBySlugAction(slug, true);
         if (s) {
           setStore(s as any);
           const [prods, cpns] = await Promise.all([
-            getProductsByStoreAction(s.id),
-            getActiveStoreCouponsAction(s.id).catch(() => null),
+            getProductsByStoreAction(s.id, true),
+            getActiveStoreCouponsAction(s.id, true).catch(() => null),
           ]);
           if (prods) setProducts(prods as any);
           if (Array.isArray(cpns)) setStoreCoupons(cpns);
@@ -729,6 +804,12 @@ export default function CustomerStorefrontPage({
       }
     };
 
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        handleRefresh(true);
+      }
+    };
+
     const onStorage = (e: StorageEvent) => {
       if (e.key?.includes('seen_store') || e.key?.includes('seen_clean_stores') || !e.key) {
         handleRefresh(true);
@@ -738,11 +819,13 @@ export default function CustomerStorefrontPage({
     const onFocus = () => handleRefresh(false);
 
     window.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', onPageShow);
     window.addEventListener('storage', onStorage);
     window.addEventListener('focus', onFocus);
 
     return () => {
       window.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('focus', onFocus);
     };
@@ -822,6 +905,25 @@ export default function CustomerStorefrontPage({
       rootStyle.removeProperty('--seen-scrollbar-track');
     };
   }, [resolvedScrollbarTokens]);
+
+  const customerOwnedMap = React.useMemo(() => {
+    if (!currentCustomer || !store) return new Map();
+    let cfg: any = {};
+    try {
+      cfg = typeof store.themeConfig === 'string' ? JSON.parse(store.themeConfig) : (store.themeConfig || {});
+    } catch {}
+    const svc =
+      cfg?.storeType === 'SERVICE' ||
+      cfg?.presetId === 'service-expert' ||
+      Boolean(
+        store.category &&
+          (store.category.includes('استشارات') ||
+            store.category.includes('خدمات') ||
+            store.category.includes('محاماة') ||
+            store.category.includes('تدريب'))
+      );
+    return getCustomerProductOwnershipMap(customerOrders, products, svc);
+  }, [currentCustomer, store, customerOrders, products]);
 
   const handleSubmitReview = async () => {
     if (!store || !currentCustomer) {
@@ -1186,8 +1288,19 @@ export default function CustomerStorefrontPage({
         setCart((prev) => prev.filter((item) => item.productId !== prod.id));
         setSelectedProduct(null);
         setIsCheckoutOpen(false);
-        setOrderSuccess({ ...(newOrder || {}), items: [claimedItem], waUrl, isFreeDigitalClaim: true });
-        toast.success('تم تأكيد طلبك وتجهيز زر التحميل المباشر! 📥', { icon: '🎉' });
+        if (newOrder) {
+          setCustomerOrders((prev) => {
+            if (prev.some((o) => o?.id === newOrder.id)) return prev;
+            return [newOrder, ...prev];
+          });
+        }
+        setOrderSuccess({ ...(newOrder || {}), items: [claimedItem], waUrl, isFreeDigitalClaim: true, alreadyOwned: Boolean((result as any).alreadyOwned) });
+        toast.success(
+          (result as any).alreadyOwned
+            ? 'هذا المنتج موجود مسبقاً في مكتبة حسابك! 💼'
+            : 'تم تأكيد طلبك وتجهيز زر التحميل المباشر! 📥',
+          { icon: '🎉' }
+        );
       } else {
         toast.error(result.error || 'تعذر تجهيز الطلب، حاول مرة أخرى');
       }
@@ -1197,6 +1310,12 @@ export default function CustomerStorefrontPage({
   };
 
   const handleFreeDigitalProductClick = async (prod: Product) => {
+    const owned = currentCustomer ? customerOwnedMap.get(prod.id) : undefined;
+    if (owned?.isActive) {
+      toast.success('هذا المنتج موجود بالفعل في مكتبة حسابك 💼');
+      router.push(`/store/${store?.slug || slug}/account?tab=library&detail=${encodeURIComponent(owned.detailKey)}`);
+      return;
+    }
     if (!currentCustomer) {
       setPendingFreeDownloadProduct(prod);
       setPendingCheckoutAfterAuth(false);
@@ -1337,6 +1456,12 @@ export default function CustomerStorefrontPage({
       setCart([]);
       setIsCheckoutOpen(false);
       setIsSubmittingOrder(false);
+      if (newOrder) {
+        setCustomerOrders((prev) => {
+          if (prev.some((o) => o?.id === newOrder.id)) return prev;
+          return [newOrder, ...prev];
+        });
+      }
 
       // Show success modal with WhatsApp action button and digital attachments
       setOrderSuccess({ ...(newOrder || {}), items: orderedItems, waUrl, isFreeDigitalClaim: isFreeDigitalOnly });
@@ -1415,7 +1540,7 @@ export default function CustomerStorefrontPage({
 
   return (
     <div 
-      className="min-h-screen flex flex-col w-full transition-colors duration-300"
+      className="min-h-screen flex flex-col w-full overflow-x-clip transition-colors duration-300"
       style={{
         fontFamily,
         backgroundColor: palette.background,
@@ -1501,9 +1626,10 @@ export default function CustomerStorefrontPage({
               
               {/* Customer Account Button */}
               {currentCustomer ? (
-                <div className="relative group">
+                <div ref={customerMenuRef} className="relative">
                   <button
                     type="button"
+                    aria-expanded={isCustomerMenuOpen}
                     onClick={() => setIsCustomerMenuOpen((v) => !v)}
                     className="flex items-center gap-1 sm:gap-2 px-2.5 py-1.5 sm:px-3 sm:py-2 text-[11px] sm:text-xs font-bold border rounded-full transition-opacity hover:opacity-90"
                     style={{
@@ -1514,91 +1640,51 @@ export default function CustomerStorefrontPage({
                   >
                     <User className="w-3.5 h-3.5 sm:w-4 sm:h-4" style={{ color: primaryColor }} />
                     <span className="max-w-[72px] sm:max-w-[95px] truncate">{currentCustomer.name}</span>
-                    <ChevronDown className="w-3 h-3 opacity-50" />
+                    <ChevronDown className={`w-3 h-3 opacity-50 transition-transform ${isCustomerMenuOpen ? 'rotate-180' : ''}`} />
                   </button>
-                  <div
-                    className={`absolute right-0 top-full mt-2 w-56 border rounded-2xl shadow-2xl transition-all flex flex-col overflow-hidden z-50 ${
-                      isCustomerMenuOpen
-                        ? 'opacity-100 visible translate-y-0'
-                        : 'opacity-0 invisible group-hover:opacity-100 group-hover:visible'
-                    }`}
-                    style={{
-                      backgroundColor: palette.surface,
-                      borderColor: palette.border,
-                      color: palette.textMain,
-                    }}
-                  >
-                    <div className="px-4 py-3 border-b" style={{ borderColor: palette.border }}>
-                      <p className="text-sm font-bold truncate" style={{ color: palette.textMain }}>{currentCustomer.name}</p>
-                      <p className="text-xs truncate mt-0.5" dir="ltr" style={{ color: palette.textMuted }}>
-                        {currentCustomer.email || currentCustomer.phone}
-                      </p>
-                    </div>
-                    <Link
-                      href={`/store/${store.slug}/account?tab=overview`}
-                      onClick={() => setIsCustomerMenuOpen(false)}
-                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2"
-                    >
-                      <span>لوحة حسابي</span>
-                      <Sparkles className="w-3.5 h-3.5" style={{ color: primaryColor }} />
-                    </Link>
-                    <Link
-                      href={`/store/${store.slug}/account?tab=library`}
-                      onClick={() => setIsCustomerMenuOpen(false)}
-                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2"
-                    >
-                      <span>ملفاتي الرقمية</span>
-                      <Download className="w-3.5 h-3.5 text-emerald-500" />
-                    </Link>
-                    <Link
-                      href={`/store/${store.slug}/account?tab=consultations`}
-                      onClick={() => setIsCustomerMenuOpen(false)}
-                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2"
-                    >
-                      <span>{isServiceStore ? 'استشاراتي وحجوزاتي' : 'خدماتي وحجوزاتي'}</span>
-                      <Briefcase className="w-3.5 h-3.5" style={{ color: palette.textMuted }} />
-                    </Link>
-                    <Link
-                      href={`/store/${store.slug}/account?tab=orders`}
-                      onClick={() => setIsCustomerMenuOpen(false)}
-                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2"
-                    >
-                      <span>طلباتي</span>
-                      <ShoppingBag className="w-3.5 h-3.5" style={{ color: palette.textMuted }} />
-                    </Link>
-                    <Link
-                      href={`/store/${store.slug}/account?tab=messages`}
-                      onClick={() => setIsCustomerMenuOpen(false)}
-                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2"
-                    >
-                      <span>الرسائل والتواصل</span>
-                      <MessageCircle className="w-3.5 h-3.5 text-sky-500" />
-                    </Link>
-                    <Link
-                      href={`/store/${store.slug}/account?tab=settings`}
-                      onClick={() => setIsCustomerMenuOpen(false)}
-                      className="px-4 py-2.5 text-xs font-bold hover:opacity-80 text-right flex items-center justify-end gap-2 border-b"
-                      style={{ borderColor: palette.border }}
-                    >
-                      <span>الملف الشخصي</span>
-                      <Settings className="w-3.5 h-3.5" style={{ color: palette.textMuted }} />
-                    </Link>
-                    <button 
-                      onClick={async () => {
-                        setIsCustomerMenuOpen(false);
-                        await logoutCustomerAction();
-                        if (typeof window !== 'undefined') {
-                          localStorage.removeItem(`seen_customer_${store.id}`);
-                          localStorage.removeItem(`seen_customer_${slug}`);
-                        }
-                        setCurrentCustomer(null);
-                        window.location.reload();
+                  {isCustomerMenuOpen && (
+                    <div
+                      className="absolute right-0 top-full mt-2 w-52 border rounded-2xl shadow-2xl flex flex-col overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-150"
+                      style={{
+                        backgroundColor: palette.surface,
+                        borderColor: palette.border,
+                        color: palette.textMain,
                       }}
-                      className="px-4 py-3 text-sm font-bold hover:opacity-80 text-red-500 text-right"
                     >
-                      تسجيل خروج
-                    </button>
-                  </div>
+                      <div className="px-4 py-3 border-b" style={{ borderColor: palette.border }}>
+                        <p className="text-sm font-bold truncate" style={{ color: palette.textMain }}>{currentCustomer.name}</p>
+                        <p className="text-xs truncate mt-0.5" dir="ltr" style={{ color: palette.textMuted }}>
+                          {currentCustomer.email || currentCustomer.phone}
+                        </p>
+                      </div>
+                      <Link
+                        href={`/store/${store.slug}/account?tab=overview`}
+                        onClick={() => setIsCustomerMenuOpen(false)}
+                        className="px-4 py-3 text-xs sm:text-sm font-bold hover:opacity-80 text-right flex items-center justify-end gap-2 border-b"
+                        style={{ borderColor: palette.border }}
+                      >
+                        <span>حسابي</span>
+                        <User className="w-4 h-4" style={{ color: primaryColor }} />
+                      </Link>
+                      <button 
+                        type="button"
+                        onClick={async () => {
+                          setIsCustomerMenuOpen(false);
+                          await logoutCustomerAction();
+                          if (typeof window !== 'undefined') {
+                            localStorage.removeItem(`seen_customer_${store.id}`);
+                            localStorage.removeItem(`seen_customer_${slug}`);
+                          }
+                          setCustomerOrders([]);
+                          setCurrentCustomer(null);
+                          window.location.reload();
+                        }}
+                        className="px-4 py-3 text-xs sm:text-sm font-bold hover:opacity-80 text-red-500 text-right"
+                      >
+                        تسجيل خروج
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <button
@@ -1757,9 +1843,9 @@ export default function CustomerStorefrontPage({
                 if (section.type === 'features_strip') {
                   if (isServiceStore) {
                     return (
-                      <section key={section.id} className="max-w-4xl mx-auto px-3 sm:px-8 mt-2 sm:mt-4 sticky top-14 sm:top-20 z-30 pt-1 pb-2">
+                      <section key={section.id} className="max-w-4xl mx-auto px-3 sm:px-8 mt-2 sm:mt-4 sticky top-14 sm:top-20 z-30 pt-1 pb-2 w-full">
                     <div
-                      className="p-1.5 sm:p-2 rounded-2xl sm:rounded-3xl flex items-center justify-center gap-1.5 sm:gap-2.5 border shadow-md backdrop-blur-md transition-colors"
+                      className="p-1.5 sm:p-2 rounded-2xl sm:rounded-3xl flex flex-wrap items-center justify-center gap-1 sm:gap-2.5 border shadow-md backdrop-blur-md transition-colors max-w-full"
                       style={{
                         backgroundColor: palette.headerBg,
                         borderColor: palette.border,
@@ -1772,7 +1858,7 @@ export default function CustomerStorefrontPage({
                           setActiveServiceTab('home');
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
-                        className={`flex items-center gap-1.5 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold transition-all ${
+                        className={`flex items-center gap-1.5 px-2.5 sm:px-5 py-1.5 sm:py-2.5 rounded-xl sm:rounded-2xl text-[11px] sm:text-sm font-bold whitespace-nowrap transition-all ${
                           activeServiceTab === 'home' ? 'text-white shadow-md' : 'hover:opacity-80'
                         }`}
                         style={{
@@ -1791,7 +1877,7 @@ export default function CustomerStorefrontPage({
                           const el = document.getElementById('products-grid');
                           if (el) el.scrollIntoView({ behavior: 'smooth' });
                         }}
-                        className={`flex items-center gap-1.5 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold transition-all ${
+                        className={`flex items-center gap-1.5 px-2.5 sm:px-5 py-1.5 sm:py-2.5 rounded-xl sm:rounded-2xl text-[11px] sm:text-sm font-bold whitespace-nowrap transition-all ${
                           activeServiceTab === 'services' ? 'text-white shadow-md' : 'hover:opacity-80'
                         }`}
                         style={{
@@ -1816,7 +1902,7 @@ export default function CustomerStorefrontPage({
                           const el = document.getElementById('bio-section') || document.getElementById('about-section');
                           if (el) el.scrollIntoView({ behavior: 'smooth' });
                         }}
-                        className={`flex items-center gap-1.5 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold transition-all ${
+                        className={`flex items-center gap-1.5 px-2.5 sm:px-5 py-1.5 sm:py-2.5 rounded-xl sm:rounded-2xl text-[11px] sm:text-sm font-bold whitespace-nowrap transition-all ${
                           activeServiceTab === 'about' ? 'text-white shadow-md' : 'hover:opacity-80'
                         }`}
                         style={{
@@ -1838,7 +1924,7 @@ export default function CustomerStorefrontPage({
                             const el = document.getElementById('portfolio-section');
                             if (el) el.scrollIntoView({ behavior: 'smooth' });
                           }}
-                          className={`flex items-center gap-1.5 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold transition-all ${
+                          className={`flex items-center gap-1.5 px-2.5 sm:px-5 py-1.5 sm:py-2.5 rounded-xl sm:rounded-2xl text-[11px] sm:text-sm font-bold whitespace-nowrap transition-all ${
                             activeServiceTab === 'portfolio' ? 'text-white shadow-md' : 'hover:opacity-80'
                           }`}
                           style={{
@@ -1858,7 +1944,7 @@ export default function CustomerStorefrontPage({
                           const el = document.getElementById('contact-section');
                           if (el) el.scrollIntoView({ behavior: 'smooth' });
                         }}
-                        className={`flex items-center gap-1.5 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold transition-all ${
+                        className={`flex items-center gap-1.5 px-2.5 sm:px-5 py-1.5 sm:py-2.5 rounded-xl sm:rounded-2xl text-[11px] sm:text-sm font-bold whitespace-nowrap transition-all ${
                           activeServiceTab === 'contact' ? 'text-white shadow-md' : 'hover:opacity-80'
                         }`}
                         style={{
@@ -2462,6 +2548,16 @@ export default function CustomerStorefrontPage({
                         // 3. Executive Professional Service Card
                         if (isServiceStore || presetId === 'service-expert') {
                           const isFree = prod.price === 0 || (prod.tags && prod.tags.some((t: string) => t === 'pricing:free' || t === 'is_free'));
+                          const owned = customerOwnedMap.get(prod.id);
+                          const accountItemUrl = owned
+                            ? `/store/${store.slug}/account?tab=${
+                                owned.digitalFileUrl
+                                  ? `library&detail=${encodeURIComponent(owned.detailKey)}`
+                                  : owned.kind === 'consultation'
+                                  ? 'consultations'
+                                  : 'orders'
+                              }`
+                            : null;
 
                           return (
                             <div
@@ -2500,6 +2596,12 @@ export default function CustomerStorefrontPage({
                                   <Sparkles className="w-3 h-3 text-white/80" />
                                   <span>استعراض المزيد</span>
                                 </div>
+                                {owned?.isActive && (
+                                  <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-emerald-600/95 text-white text-[10px] font-black shadow-md flex items-center gap-1 backdrop-blur-xs">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>{owned.isSubscription ? 'اشتراك مفعل' : 'في مكتبتك'}</span>
+                                  </div>
+                                )}
                               </div>
 
                               <div className="p-4 sm:p-5 space-y-3 flex-1 flex flex-col justify-between">
@@ -2531,7 +2633,7 @@ export default function CustomerStorefrontPage({
                                 </div>
 
                                 <div className="pt-2 border-t space-y-3" style={{ borderColor: palette.border }}>
-                                  <div className="flex items-center justify-between">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
                                     <div className="flex items-baseline gap-1">
                                       {isFree ? (
                                         <span className="text-base sm:text-lg font-black text-emerald-500 font-mono flex items-center gap-1">
@@ -2543,7 +2645,17 @@ export default function CustomerStorefrontPage({
                                         </span>
                                       )}
                                     </div>
-                                    <div className="flex items-center gap-1.5">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      {owned?.isActive && owned.isSubscription && owned.expiresAt && (
+                                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 font-bold border border-emerald-500/30">
+                                          نشط حتى {new Date(owned.expiresAt).toLocaleDateString('ar-EG')}
+                                        </span>
+                                      )}
+                                      {owned?.isExpired && (
+                                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-500 font-bold border border-rose-500/30">
+                                          انتهى الاشتراك ⏳
+                                        </span>
+                                      )}
                                       {prod.tags?.includes('subscription:monthly') && (
                                         <span className="text-[10px] px-2 py-0.5 rounded-full font-bold border" style={{ color: primaryColor, backgroundColor: `${primaryColor}15`, borderColor: `${primaryColor}30` }}>
                                           شهرياً 🔄
@@ -2557,30 +2669,53 @@ export default function CustomerStorefrontPage({
                                     </div>
                                   </div>
 
-                                  <button
-                                    disabled={isSubmittingOrder}
-                                    onClick={() => {
-                                      if (isFree && prod.digitalFileUrl) {
-                                        handleFreeDigitalProductClick(prod);
-                                      } else {
-                                        handleAddToCart(prod, undefined, 1);
-                                        setIsCheckoutOpen(true);
-                                      }
-                                    }}
-                                    className="w-full py-2.5 sm:py-3 rounded-2xl text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all disabled:opacity-60"
-                                    style={{ backgroundColor: primaryColor, boxShadow: `0 8px 20px -4px ${primaryColor}40` }}
-                                  >
-                                    {isFree && prod.digitalFileUrl ? <Download className="w-4 h-4" /> : <CalendarCheck className="w-4 h-4" />}
-                                    <span>
-                                      {isFree
-                                        ? (prod.digitalFileUrl ? (isSubmittingOrder ? 'جاري التجهيز ⚡...' : 'تحميل المنتج مجاناً ⚡') : 'طلب الخدمة مجاناً 🎁')
-                                        : prod.tags && prod.tags.some((t: string) => t === 'service:consultation' || t.startsWith('sessions:'))
-                                        ? 'طلب حجز الاستشارة 🗓️'
-                                        : prod.tags?.includes('subscription:monthly') || prod.tags?.includes('subscription:yearly')
-                                        ? 'الاشتراك وتفعيل الباقة 🔄'
-                                        : 'طلب الخدمة / حجز موعد 📅'}
-                                    </span>
-                                  </button>
+                                  {owned?.isActive && accountItemUrl ? (
+                                    <Link
+                                      href={accountItemUrl}
+                                      className="w-full py-2.5 sm:py-3 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 border transition-all active:scale-95"
+                                      style={{
+                                        backgroundColor: `${primaryColor}18`,
+                                        borderColor: `${primaryColor}50`,
+                                        color: primaryColor,
+                                      }}
+                                    >
+                                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                      <span>
+                                        {owned.digitalFileUrl
+                                          ? 'في مكتبتك — عرض الملفات 💼'
+                                          : owned.isSubscription
+                                          ? 'اشتراكك مفعل — عرض في حسابي ✅'
+                                          : 'متاح في حسابك 💼'}
+                                      </span>
+                                    </Link>
+                                  ) : (
+                                    <button
+                                      disabled={isSubmittingOrder}
+                                      onClick={() => {
+                                        if (isFree && prod.digitalFileUrl) {
+                                          handleFreeDigitalProductClick(prod);
+                                        } else {
+                                          handleAddToCart(prod, undefined, 1);
+                                          setIsCheckoutOpen(true);
+                                        }
+                                      }}
+                                      className="w-full py-2.5 sm:py-3 rounded-2xl text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all disabled:opacity-60"
+                                      style={{ backgroundColor: primaryColor, boxShadow: `0 8px 20px -4px ${primaryColor}40` }}
+                                    >
+                                      {isFree && prod.digitalFileUrl ? <Download className="w-4 h-4" /> : <CalendarCheck className="w-4 h-4" />}
+                                      <span>
+                                        {owned?.isExpired
+                                          ? 'تجديد الاشتراك الآن 🔄'
+                                          : isFree
+                                          ? (prod.digitalFileUrl ? (isSubmittingOrder ? 'جاري التجهيز ⚡...' : 'تحميل المنتج مجاناً ⚡') : 'طلب الخدمة مجاناً 🎁')
+                                          : prod.tags && prod.tags.some((t: string) => t === 'service:consultation' || t.startsWith('sessions:'))
+                                          ? 'طلب حجز الاستشارة 🗓️'
+                                          : prod.tags?.includes('subscription:monthly') || prod.tags?.includes('subscription:yearly')
+                                          ? 'الاشتراك وتفعيل الباقة 🔄'
+                                          : 'طلب الخدمة / حجز موعد 📅'}
+                                      </span>
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -2709,27 +2844,50 @@ export default function CustomerStorefrontPage({
                                   )}
                                 </div>
 
-                                <button
-                                  disabled={isOut}
-                                  onClick={() => {
-                                    if (prod.variants && prod.variants.length > 0) {
-                                      setSelectedProduct(prod);
-                                      setSelectedVariant(prod.variants[0]);
-                                      setItemQuantity(1);
-                                    } else {
-                                      handleAddToCart(prod, undefined, 1);
-                                    }
-                                  }}
-                                  className="p-1.5 sm:px-3 sm:py-2 font-bold text-xs transition-all flex items-center gap-1 disabled:opacity-40 shrink-0 text-white shadow-xs"
-                                  style={{ 
-                                    backgroundColor: primaryColor,
-                                    borderRadius: buttonRadiusClass === 'rounded-full' ? '9999px' : '10px',
-                                  }}
-                                  title="إضافة للسلة"
-                                >
-                                  <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                                  <span className="hidden xs:inline">أضف</span>
-                                </button>
+                                {(() => {
+                                  const owned = customerOwnedMap.get(prod.id);
+                                  if (owned?.isActive) {
+                                    return (
+                                      <Link
+                                        href={`/store/${store.slug}/account?tab=${owned.digitalFileUrl ? `library&detail=${encodeURIComponent(owned.detailKey)}` : 'orders'}`}
+                                        className="p-1.5 sm:px-3 sm:py-2 font-bold text-xs transition-all flex items-center gap-1 shrink-0 border"
+                                        style={{
+                                          backgroundColor: `${primaryColor}15`,
+                                          borderColor: `${primaryColor}45`,
+                                          color: primaryColor,
+                                          borderRadius: buttonRadiusClass === 'rounded-full' ? '9999px' : '10px',
+                                        }}
+                                        title="في مكتبتك"
+                                      >
+                                        <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                                        <span className="hidden xs:inline">في حسابك</span>
+                                      </Link>
+                                    );
+                                  }
+                                  return (
+                                    <button
+                                      disabled={isOut}
+                                      onClick={() => {
+                                        if (prod.variants && prod.variants.length > 0) {
+                                          setSelectedProduct(prod);
+                                          setSelectedVariant(prod.variants[0]);
+                                          setItemQuantity(1);
+                                        } else {
+                                          handleAddToCart(prod, undefined, 1);
+                                        }
+                                      }}
+                                      className="p-1.5 sm:px-3 sm:py-2 font-bold text-xs transition-all flex items-center gap-1 disabled:opacity-40 shrink-0 text-white shadow-xs"
+                                      style={{ 
+                                        backgroundColor: primaryColor,
+                                        borderRadius: buttonRadiusClass === 'rounded-full' ? '9999px' : '10px',
+                                      }}
+                                      title="إضافة للسلة"
+                                    >
+                                      <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                                      <span className="hidden xs:inline">أضف</span>
+                                    </button>
+                                  );
+                                })()}
                               </div>
 
                             </div>
@@ -2924,6 +3082,10 @@ export default function CustomerStorefrontPage({
                   const isSelectedFree =
                     selectedProduct.price === 0 ||
                     (selectedProduct.tags && selectedProduct.tags.some((t: string) => t === 'pricing:free' || t === 'is_free'));
+                  const owned = customerOwnedMap.get(selectedProduct.id);
+                  const accountLibraryUrl = owned
+                    ? `/store/${store.slug}/account?tab=library&detail=${encodeURIComponent(owned.detailKey)}`
+                    : `/store/${store.slug}/account?tab=library`;
                   return (
                     <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-2">
                       <div className="flex items-center justify-between text-xs gap-2">
@@ -2935,7 +3097,16 @@ export default function CustomerStorefrontPage({
                           {selectedProduct.digitalFileName || 'مستند رقمي'}
                         </span>
                       </div>
-                      {isSelectedFree ? (
+                      {owned?.isActive ? (
+                        <Link
+                          href={accountLibraryUrl}
+                          onClick={() => setSelectedProduct(null)}
+                          className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>موجود بالفعل في مكتبتك — عرض وتحميل 💼</span>
+                        </Link>
+                      ) : isSelectedFree ? (
                         <button
                           type="button"
                           disabled={isSubmittingOrder}
@@ -2946,6 +3117,8 @@ export default function CustomerStorefrontPage({
                           <span>
                             {isSubmittingOrder
                               ? 'جاري التجهيز ⚡...'
+                              : owned?.isExpired
+                              ? 'تجديد الاشتراك للتحميل 🔄'
                               : (currentCustomer ? 'تحميل المنتج مجاناً الآن 📥' : 'سجّل للتحميل المجاني الفوري 📥')}
                           </span>
                         </button>
@@ -2985,7 +3158,7 @@ export default function CustomerStorefrontPage({
             </div>
 
             <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2.5 bg-white dark:bg-slateDark-900">
-              {!isServiceStore && (
+              {!isServiceStore && !(customerOwnedMap.get(selectedProduct.id)?.isActive) && (
                 <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
                   <button
                     onClick={() => setItemQuantity(Math.max(1, itemQuantity - 1))}
@@ -3004,6 +3177,30 @@ export default function CustomerStorefrontPage({
               )}
 
               {(() => {
+                const owned = customerOwnedMap.get(selectedProduct.id);
+                if (owned?.isActive) {
+                  const destTab = owned.digitalFileUrl
+                    ? `library&detail=${encodeURIComponent(owned.detailKey)}`
+                    : owned.kind === 'consultation'
+                    ? 'consultations'
+                    : 'orders';
+                  return (
+                    <Link
+                      href={`/store/${store.slug}/account?tab=${destTab}`}
+                      onClick={() => setSelectedProduct(null)}
+                      className="flex-1 py-3 px-4 rounded-xl font-bold text-xs sm:text-sm text-white shadow-md flex items-center justify-center gap-2"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>
+                        {owned.digitalFileUrl
+                          ? 'في مكتبتك — عرض الملفات 💼'
+                          : 'موجود في حسابك — عرض التفاصيل 💼'}
+                      </span>
+                    </Link>
+                  );
+                }
+
                 const isSelectedFreeDigital = Boolean(
                   selectedProduct.digitalFileUrl &&
                   ((selectedVariant?.priceOverride ?? selectedProduct.price) === 0 ||
@@ -3030,7 +3227,9 @@ export default function CustomerStorefrontPage({
                       <ShoppingCart className="w-4 h-4" />
                     )}
                     <span>
-                      {isSelectedFreeDigital
+                      {owned?.isExpired
+                        ? 'تجديد الاشتراك 🔄'
+                        : isSelectedFreeDigital
                         ? 'تحميل المنتج مجاناً ⚡'
                         : isServiceStore
                         ? 'حجز وطلب هذه الخدمة ⚡'
@@ -3695,6 +3894,7 @@ export default function CustomerStorefrontPage({
           </div>
           
           {(() => {
+            if (!isStoreFeatureAllowed(store, initialPlans, 'legal_pages')) return null;
             let lp: any = {};
             try {
               const cfg = typeof store.themeConfig === 'string' ? JSON.parse(store.themeConfig || '{}') : store.themeConfig;
@@ -3751,12 +3951,14 @@ export default function CustomerStorefrontPage({
       </footer>
 
       {/* Legal Pages Modal */}
-      <LegalPagesModal
-        store={store}
-        isOpen={isLegalModalOpen}
-        onClose={() => setIsLegalModalOpen(false)}
-        pageType={legalPageType}
-      />
+      {isStoreFeatureAllowed(store, initialPlans, 'legal_pages') && (
+        <LegalPagesModal
+          store={store}
+          isOpen={isLegalModalOpen}
+          onClose={() => setIsLegalModalOpen(false)}
+          pageType={legalPageType}
+        />
+      )}
 
       {/* Review Modal */}
       {showReviewModal && (
@@ -3840,9 +4042,12 @@ export default function CustomerStorefrontPage({
             setCustomerEmail(customer.email || '');
 
             if (pendingProd) {
-              // Claim immediately without waiting for historical order lookup
+              // Claim immediately without waiting for historical order lookup (server guard also prevents duplicates)
               getCustomerOrdersAction(store.id, customer.customerId, 'id', customer.phone || undefined)
                 .then((orders) => {
+                  if (Array.isArray(orders)) {
+                    setCustomerOrders((prev) => (prev.length > orders.length ? prev : orders));
+                  }
                   if (orders && orders.length > 0) {
                     setCity(orders[0].city || store.city || '');
                     setAddress(orders[0].address || '');
@@ -3852,6 +4057,7 @@ export default function CustomerStorefrontPage({
               await executeFreeDigitalClaim(pendingProd, customer);
             } else {
               const orders = await getCustomerOrdersAction(store.id, customer.customerId, 'id', customer.phone || undefined);
+              setCustomerOrders(Array.isArray(orders) ? orders : []);
               if (orders && orders.length > 0) {
                 setCity(orders[0].city || store.city || '');
                 setAddress(orders[0].address || '');

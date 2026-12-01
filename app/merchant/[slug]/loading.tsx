@@ -2,7 +2,7 @@ import React from 'react';
 
 export default function MerchantSlugLoading() {
   return (
-    <div className="space-y-6 animate-pulse" aria-busy="true" aria-label="جاري التحميل">
+    <div className="space-y-6 animate-pulse" aria-busy="true" aria-label="جاري تحميل الصفحة">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slateDark-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800">
         <div className="space-y-2.5">
           <div className="h-6 w-48 rounded-xl bg-slate-200 dark:bg-slate-800" />

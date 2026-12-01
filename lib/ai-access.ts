@@ -22,12 +22,15 @@ export function isAiAllowedForStore(
 
   if (!store) return false;
 
-  // 2. Store themeConfig setting (manual hide)
+  // 2. Store themeConfig setting (explicit permission override or legacy hideAi)
   if (store.themeConfig) {
     try {
       const cfg = typeof store.themeConfig === 'string' ? JSON.parse(store.themeConfig) : store.themeConfig;
       if (cfg && cfg.hideAi === true) {
         return false;
+      }
+      if (cfg && cfg.permissions && typeof cfg.permissions.aiAdvisor === 'boolean') {
+        return cfg.permissions.aiAdvisor;
       }
     } catch {}
   }

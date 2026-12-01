@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { convertCurrency, formatCurrency } from '../lib/currency-engine';
 import { calculateInventoryOverview } from '../lib/inventory-engine';
 import { isAiAllowedForStore } from '../lib/ai-access';
+import { isStoreFeatureAllowed, resolveStorePermissionsSummary } from '../lib/store-permissions';
 import { getSubscriptionExpiryInfo } from '../lib/store-helpers';
 import {
   isStoreOfferCurrentlyActive,
@@ -27,6 +28,8 @@ import {
 import {
   classifyCustomerOrderItem,
   getDigitalFileBadge,
+  getProductSubscriptionDurationDays,
+  getCustomerProductOwnershipMap,
 } from '../lib/customer-portal-utils';
 import {
   getCachedStore,
@@ -427,4 +430,127 @@ test('customer-portal-utils: classifies digital files, consultations, and file b
   );
   assert.equal(consultationClassified.kind, 'consultation');
   assert.equal(consultationClassified.kindLabel, 'استشارة / خدمة');
+
+  assert.equal(getProductSubscriptionDurationDays(['subscription:monthly'])?.days, 30);
+  assert.equal(getProductSubscriptionDurationDays(['subscription:yearly'])?.days, 365);
+  assert.equal(getProductSubscriptionDurationDays(['subscription:14d'])?.days, 14);
+  assert.equal(getProductSubscriptionDurationDays(['pricing:free']), null);
+
+  const now = new Date('2026-12-01T12:00:00Z');
+  const catalog = [
+    {
+      id: 'ebook-1',
+      name: 'كتاب التسويق',
+      price: 0,
+      tags: ['pricing:free'],
+      digitalFileUrl: '/api/digital/book1',
+      digitalFileName: 'book.pdf',
+    },
+    {
+      id: 'sub-1',
+      name: 'باقة شهرية',
+      price: 50,
+      tags: ['subscription:monthly'],
+    },
+    {
+      id: 'shirt-1',
+      name: 'قميص عادي',
+      price: 80,
+      tags: [],
+    },
+  ];
+  const custOrders = [
+    {
+      id: 'ord-ebook',
+      orderNumber: '#1001',
+      total: 0,
+      status: 'new',
+      createdAt: '2026-01-01T10:00:00Z',
+      items: JSON.stringify([{ productId: 'ebook-1', productName: 'كتاب التسويق', price: 0, quantity: 1 }]),
+    },
+    {
+      id: 'ord-sub-expired',
+      orderNumber: '#1002',
+      total: 50,
+      status: 'delivered',
+      createdAt: '2026-10-01T10:00:00Z',
+      items: JSON.stringify([{ productId: 'sub-1', productName: 'باقة شهرية', price: 50, quantity: 1 }]),
+    },
+    {
+      id: 'ord-retail',
+      orderNumber: '#1003',
+      total: 80,
+      status: 'delivered',
+      createdAt: '2026-11-30T10:00:00Z',
+      items: JSON.stringify([{ productId: 'shirt-1', productName: 'قميص عادي', price: 80, quantity: 1 }]),
+    },
+  ];
+
+  // Service store tracks lifetime digital books (active), expired subscriptions (isExpired=true, isActive=false), and service consultations
+  const serviceOwnership = getCustomerProductOwnershipMap(custOrders, catalog, true, now);
+  assert.equal(serviceOwnership.get('ebook-1')?.isActive, true);
+  assert.equal(serviceOwnership.get('ebook-1')?.isExpired, false);
+  assert.equal(serviceOwnership.get('sub-1')?.isActive, false);
+  assert.equal(serviceOwnership.get('sub-1')?.isExpired, true);
+
+  // Retail store does NOT lock plain physical products against repeat purchases
+  const retailOwnership = getCustomerProductOwnershipMap(custOrders, catalog, false, now);
+  assert.equal(retailOwnership.get('ebook-1')?.isActive, true);
+  assert.equal(retailOwnership.get('shirt-1'), undefined);
+});
+
+test('store-permissions: hides marketing_pixels & legal_pages by default and resolves per-store vs plan overrides', () => {
+  const defaultPlans: any[] = [
+    { id: 'free', features: ['dashboard', 'products', 'settings'] },
+    { id: 'pro', features: ['dashboard', 'products', 'settings', 'marketing_pixels', 'legal_pages'] },
+  ];
+
+  // 1. Default new/trial store with no explicit override -> both hidden initially
+  const defaultStore: any = {
+    id: 'store-default',
+    planTier: 'free',
+    themeConfig: {},
+    storeServices: [],
+  };
+  assert.equal(isStoreFeatureAllowed(defaultStore, defaultPlans, 'marketing_pixels'), false);
+  assert.equal(isStoreFeatureAllowed(defaultStore, defaultPlans, 'legal_pages'), false);
+  const defaultSummary = resolveStorePermissionsSummary(defaultStore, defaultPlans);
+  assert.equal(defaultSummary.marketingPixels.source, 'default_hidden');
+  assert.equal(defaultSummary.legalPages.source, 'default_hidden');
+
+  // 2. Super Admin grants marketingPixels=true directly on a free store (JSON string themeConfig)
+  const grantedStore: any = {
+    ...defaultStore,
+    themeConfig: JSON.stringify({ permissions: { marketingPixels: true, legalPages: false } }),
+  };
+  assert.equal(isStoreFeatureAllowed(grantedStore, defaultPlans, 'marketing_pixels'), true);
+  assert.equal(isStoreFeatureAllowed(grantedStore, defaultPlans, 'legal_pages'), false);
+  const grantedSummary = resolveStorePermissionsSummary(grantedStore, defaultPlans);
+  assert.equal(grantedSummary.marketingPixels.source, 'store_grant');
+  assert.equal(grantedSummary.legalPages.source, 'store_hide');
+
+  // 3. Plan grants both when store has no explicit override
+  const proStore: any = { id: 'store-pro', planTier: 'pro', themeConfig: {} };
+  assert.equal(isStoreFeatureAllowed(proStore, defaultPlans, 'marketing_pixels'), true);
+  assert.equal(isStoreFeatureAllowed(proStore, defaultPlans, 'legal_pages'), true);
+  assert.equal(resolveStorePermissionsSummary(proStore, defaultPlans).legalPages.source, 'plan');
+
+  // 4. Explicit per-store hide (false) overrides plan grant
+  const revokedProStore: any = {
+    id: 'store-pro-revoked',
+    planTier: 'pro',
+    themeConfig: { permissions: { marketingPixels: false, legalPages: false } },
+  };
+  assert.equal(isStoreFeatureAllowed(revokedProStore, defaultPlans, 'marketing_pixels'), false);
+  assert.equal(isStoreFeatureAllowed(revokedProStore, defaultPlans, 'legal_pages'), false);
+
+  // 5. AI override via themeConfig.permissions.aiAdvisor works uniformly
+  assert.equal(
+    isAiAllowedForStore({ id: 's-ai', planTier: 'free', themeConfig: { permissions: { aiAdvisor: true } } } as any, [{ id: 'free', features: [] }] as any, 'true'),
+    true
+  );
+  assert.equal(
+    isAiAllowedForStore({ id: 's-ai2', planTier: 'pro', themeConfig: { permissions: { aiAdvisor: false } } } as any, [{ id: 'pro', features: ['ai_advisor'] }] as any, 'true'),
+    false
+  );
 });

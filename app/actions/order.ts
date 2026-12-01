@@ -6,6 +6,7 @@ import { requireStoreOwner } from '@/app/actions/auth';
 import { sendEmail, EmailTemplates } from '@/lib/notification-engine';
 import { convertCurrency } from '@/lib/currency-engine';
 import { extractDigitalMetaFromTags } from '@/lib/digital-assets';
+import { getCustomerProductOwnershipMap } from '@/lib/customer-portal-utils';
 import { invalidateCachedProducts, invalidateCachedCoupons, invalidateCachedNotifications } from '@/lib/server-cache';
 
 export async function createOrderAction(data: any) {
@@ -138,6 +139,39 @@ export async function createOrderAction(data: any) {
     const sequentialOrderNumber = `#${1000 + storeOrderCount + 1}`;
     if (!linkedCustomerId && existingCustomer) {
       linkedCustomerId = existingCustomer.id;
+    }
+
+    // Prevent duplicate claims/orders for already-active digital products or non-expired subscriptions
+    if (linkedCustomerId && sanitizedItems.length === 1 && sanitizedItems[0]?.productId) {
+      const targetProdId = sanitizedItems[0].productId;
+      const targetProd = productMap.get(targetProdId);
+      const targetHasDigital = Boolean(sanitizedItems[0].digitalFileUrl);
+      const targetIsTracked = Boolean(targetHasDigital || authoritativeTotal <= 0);
+      if (targetIsTracked) {
+        const existingOrders = await prisma.order.findMany({
+          where: {
+            storeId: effectiveStoreId,
+            customerId: linkedCustomerId,
+            status: { not: 'cancelled' },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 40,
+        });
+        const enrichedProducts = dbProducts.map((p) => ({
+          ...p,
+          ...extractDigitalMetaFromTags(p.tags),
+        }));
+        const ownershipMap = getCustomerProductOwnershipMap(existingOrders, enrichedProducts, isServiceStore);
+        const existingActive = ownershipMap.get(targetProdId);
+        if (existingActive?.isActive && (existingActive.digitalFileUrl || targetProd?.price === 0)) {
+          const matchedOrder = existingOrders.find((o) => o.id === existingActive.orderId);
+          return {
+            success: true,
+            alreadyOwned: true,
+            order: matchedOrder,
+          };
+        }
+      }
     }
 
     // 1. Create the order with server-computed amounts

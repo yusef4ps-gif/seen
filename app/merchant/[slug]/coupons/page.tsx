@@ -74,6 +74,11 @@ export default function MerchantCouponsPage() {
 
     if (res.success) {
       setCoupons([res.coupon, ...coupons]);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(`seen_store_coupons_${slug}`, String(Date.now()));
+        } catch {}
+      }
       
       logActivityAction({
         storeId: store.id,
@@ -104,6 +109,11 @@ export default function MerchantCouponsPage() {
       const res = await deleteCouponAction(id, store.id, slug);
       if (res.success) {
         setCoupons(coupons.filter(c => c.id !== id));
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(`seen_store_coupons_${slug}`, String(Date.now()));
+          } catch {}
+        }
         
         logActivityAction({
           storeId: store.id,

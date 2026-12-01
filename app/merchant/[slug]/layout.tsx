@@ -8,7 +8,7 @@ import {
   ShoppingCart, Bot, Settings, ExternalLink, ShieldCheck, Bell, 
   Menu, X, Sparkles, RefreshCw, Users, ArrowUpRight, Palette,
   Ticket, Tag, BarChart, History, LogOut, Star, Crown, Lock, ShieldAlert,
-  CheckCircle2, Briefcase, CalendarCheck, Share2, CreditCard, Check
+  CheckCircle2, Briefcase, CalendarCheck, Share2, CreditCard, Check, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { storeEngine } from '@/lib/store-engine';
 import { Store, SystemBroadcast, SubscriptionPlan } from '@/lib/types';
@@ -511,7 +511,7 @@ export default function MerchantLayout({
       <div className="min-h-screen flex items-center justify-center p-6 text-center">
         <div className="space-y-4">
           <StoreIcon className="w-12 h-12 text-slate-400 mx-auto animate-pulse" />
-          <h2 className="text-xl font-bold">جاري تحميل لوحة تحكم التاجر...</h2>
+          <h2 className="text-xl font-bold">جاري تحميل الصفحة...</h2>
           <p className="text-sm text-slate-500">إذا لم يتم التحميل تلقائياً، يمكنك العودة للصفحة الرئيسية.</p>
           <Link href="/" className="inline-block px-4 py-2 bg-brand-600 text-white rounded-xl text-xs font-bold">
             الرئيسية
@@ -647,110 +647,119 @@ export default function MerchantLayout({
 
   const allNavItems = [
     {
-      id: 'dashboard', title: 'نظرة عامة والتحليلات',
+      id: 'dashboard', title: 'نظرة عامة والتحليلات', shortTitle: 'الرئيسية',
       href: `/merchant/${slug}`,
       icon: LayoutDashboard,
       exact: true,
     },
     {
       id: 'notifications', 
-      title: 'التنبيهات والإشعارات',
+      title: 'التنبيهات والإشعارات', shortTitle: 'التنبيهات',
       href: `/merchant/${slug}/notifications`,
       icon: Bell,
       badge: unreadCount > 0 ? `${unreadCount} جديد` : undefined,
+      shortBadge: unreadCount > 0 ? (unreadCount > 9 ? '9+' : String(unreadCount)) : undefined,
     },
     {
       id: 'products', 
       title: isServiceStore ? 'الخدمات والاستشارات' : 'المنتجات والتصنيفات',
+      shortTitle: isServiceStore ? 'الخدمات' : 'المنتجات',
       href: `/merchant/${slug}/products`,
       icon: isServiceStore ? Briefcase : Package,
     },
     {
-      id: 'inventory', title: 'المخزون',
+      id: 'inventory', title: 'المخزون', shortTitle: 'المخزون',
       href: `/merchant/${slug}/inventory`,
       icon: Boxes,
     },
     {
       id: 'orders', 
       title: isServiceStore ? 'حجوزات وطلبات العملاء' : 'إدارة وتدقيق الطلبات',
+      shortTitle: isServiceStore ? 'الحجوزات' : 'الطلبات',
       href: `/merchant/${slug}/orders`,
       icon: isServiceStore ? CalendarCheck : ShoppingCart,
       badge: newOrdersCount > 0 ? String(newOrdersCount) : undefined,
+      shortBadge: newOrdersCount > 0 ? (newOrdersCount > 9 ? '9+' : String(newOrdersCount)) : undefined,
     },
     {
       id: 'payments',
-      title: 'المدفوعات والفواتير',
+      title: 'المدفوعات والفواتير', shortTitle: 'المدفوعات',
       href: `/merchant/${slug}/payments`,
       icon: CreditCard,
     },
     {
-      id: 'returns', title: 'إدارة المرتجعات',
+      id: 'returns', title: 'إدارة المرتجعات', shortTitle: 'المرتجعات',
       href: `/merchant/${slug}/returns`,
       icon: RefreshCw,
       badge: newReturnsCount > 0 ? String(newReturnsCount) : undefined,
+      shortBadge: newReturnsCount > 0 ? (newReturnsCount > 9 ? '9+' : String(newReturnsCount)) : undefined,
     },
     {
       id: 'reviews', 
       title: isServiceStore ? 'آراء وتقييمات المستفيدين' : 'الآراء والتقييمات',
+      shortTitle: 'الآراء',
       href: `/merchant/${slug}/reviews`,
       icon: Star,
     },
     {
-      id: 'abandoned_carts', title: 'استعادة السلات المتروكة',
+      id: 'abandoned_carts', title: 'استعادة السلات المتروكة', shortTitle: 'السلات',
       href: `/merchant/${slug}/abandoned-carts`,
       icon: RefreshCw,
     },
     {
       id: 'crm', 
       title: isServiceStore ? 'سجل العملاء والمستفيدين' : 'قاعدة بيانات العملاء (CRM)',
+      shortTitle: 'العملاء',
       href: `/merchant/${slug}/customers`,
       icon: Users,
     },
     {
-      id: 'staff', title: 'فريق العمل والصلاحيات',
+      id: 'staff', title: 'فريق العمل والصلاحيات', shortTitle: 'الفريق',
       href: `/merchant/${slug}/staff`,
       icon: ShieldCheck,
     },
     {
-      id: 'ai_advisor', title: 'مستشار الذكاء الاصطناعي',
+      id: 'ai_advisor', title: 'مستشار الذكاء الاصطناعي', shortTitle: 'الذكاء',
       href: `/merchant/${slug}/ai-advisor`,
       icon: Sparkles,
     },
     {
       id: 'theme_builder', 
       title: isServiceStore ? 'تخصيص البروفايل والهوية' : 'تخصيص الواجهة والمحتوى',
+      shortTitle: isServiceStore ? 'البروفايل' : 'الواجهة',
       href: `/merchant/${slug}/theme-builder`,
       icon: Palette,
     },
     {
       id: 'settings', 
       title: isServiceStore ? 'إعدادات البروفايل والمحافظ' : 'إعدادات المتجر والمحافظ',
+      shortTitle: 'الإعدادات',
       href: `/merchant/${slug}/settings`,
       icon: Settings,
     },
     {
-      id: 'subscription', title: 'الاشتراكات والباقات',
+      id: 'subscription', title: 'الاشتراكات والباقات', shortTitle: 'الباقات',
       href: `/merchant/${slug}/subscription`,
       icon: Crown,
       badge: 'إدارة',
     },
     {
-      id: 'coupons', title: 'كوبونات التخفيض',
+      id: 'coupons', title: 'كوبونات التخفيض', shortTitle: 'الكوبونات',
       href: `/merchant/${slug}/coupons`,
       icon: Ticket,
     },
     {
-      id: 'offers', title: 'العروض الخاصة',
+      id: 'offers', title: 'العروض الخاصة', shortTitle: 'العروض',
       href: `/merchant/${slug}/offers`,
       icon: Tag,
     },
     {
-      id: 'reports', title: 'التقارير',
+      id: 'reports', title: 'التقارير', shortTitle: 'التقارير',
       href: `/merchant/${slug}/reports`,
       icon: BarChart,
     },
     {
-      id: 'audit', title: 'سجل الحركات (Audit)',
+      id: 'audit', title: 'سجل الحركات (Audit)', shortTitle: 'السجل',
       href: `/merchant/${slug}/activity-log`,
       icon: History,
       badge: 'جديد',
@@ -773,31 +782,38 @@ export default function MerchantLayout({
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slateDark-950 text-slate-900 dark:text-slate-100 font-sans overflow-x-hidden w-full">
       
-      {/* Mobile Drawer Backdrop */}
+      {/* Mobile Expanded Sidebar Backdrop */}
       {isSidebarOpen && (
         <div 
           onClick={() => setIsSidebarOpen(false)}
-          className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs lg:hidden"
         />
       )}
 
-      {/* Sidebar Navigation */}
+      {/* Always-Visible Sidebar Navigation (Compact Rail on Mobile/Tablet, Full Width on Desktop or Expanded) */}
       <aside 
-        className={`fixed inset-y-0 right-0 z-50 w-72 bg-[#0f2b48] border-l border-slate-700/60 text-slate-100 flex flex-col justify-between transition-transform duration-300 lg:translate-x-0 ${
-          isSidebarOpen ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
+        aria-label="القائمة الجانبية للتاجر"
+        className={`fixed inset-y-0 right-0 z-50 bg-[#0f2b48] border-l border-slate-700/60 text-slate-100 flex flex-col justify-between transition-all duration-300 translate-x-0 lg:w-72 ${
+          isSidebarOpen ? 'w-72 shadow-2xl' : 'w-[68px]'
         }`}
       >
-        <div className="p-4 sm:p-5 flex-1 overflow-y-auto">
+        <div className={`${isSidebarOpen ? 'p-4 sm:p-5' : 'px-1.5 py-3 lg:p-5'} flex-1 overflow-y-auto sidebar-scrollbar`}>
           
-          {/* Store Header (Replaced BrandLogo) */}
-          <div className="flex items-center justify-between pb-4 sm:pb-5 border-b border-slate-700/60">
-            <div className="flex items-center gap-3 min-w-0">
-              <img 
-                src={store.logo} 
-                alt={store.name} 
-                className="w-10 h-10 rounded-xl object-cover border border-slate-700 bg-white shrink-0" 
-              />
-              <div className="min-w-0 flex flex-col">
+          {/* Store Header */}
+          <div className={`flex items-center justify-between pb-3 sm:pb-4 border-b border-slate-700/60 ${isSidebarOpen ? '' : 'flex-col gap-2 lg:flex-row lg:pb-5'}`}>
+            <div className={`flex items-center gap-3 min-w-0 ${isSidebarOpen ? '' : 'flex-col lg:flex-row'}`}>
+              {store.logo ? (
+                <img 
+                  src={store.logo} 
+                  alt={store.name} 
+                  className={`${isSidebarOpen ? 'w-10 h-10' : 'w-9 h-9 lg:w-10 lg:h-10'} rounded-xl object-cover border border-slate-700 bg-white shrink-0`} 
+                />
+              ) : (
+                <div className={`${isSidebarOpen ? 'w-10 h-10 text-sm' : 'w-9 h-9 text-xs lg:w-10 lg:h-10 lg:text-sm'} rounded-xl border border-teal-500/40 bg-brand-600 text-white font-black flex items-center justify-center shrink-0`}>
+                  {store.name?.charAt(0) || 'م'}
+                </div>
+              )}
+              <div className={`min-w-0 flex-col ${isSidebarOpen ? 'flex' : 'hidden lg:flex'}`}>
                 <h4 className="text-sm font-bold text-white truncate">
                   {store.name}
                 </h4>
@@ -819,7 +835,7 @@ export default function MerchantLayout({
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <Link
                 href={`/store/${store.slug}`}
                 target="_blank"
@@ -829,16 +845,25 @@ export default function MerchantLayout({
                 <ExternalLink className="w-4 h-4" />
               </Link>
               <button
-                onClick={() => setIsSidebarOpen(false)}
-                className="lg:hidden p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
+                type="button"
+                onClick={() => setIsSidebarOpen((v) => !v)}
+                className="lg:hidden px-2 py-1 text-slate-300 hover:text-white bg-slate-800/70 hover:bg-slate-800 rounded-lg transition-colors flex items-center gap-1 text-[10px] font-bold"
+                title={isSidebarOpen ? 'تصغير الشريط' : 'توسيع الشريط'}
               >
-                <X className="w-5 h-5" />
+                {isSidebarOpen ? (
+                  <>
+                    <ChevronRight className="w-4 h-4" />
+                    <span>تصغير</span>
+                  </>
+                ) : (
+                  <ChevronLeft className="w-4 h-4" />
+                )}
               </button>
             </div>
           </div>
 
           {/* Navigation Links */}
-          <nav className="mt-5 space-y-1">
+          <nav className={`mt-3 lg:mt-5 ${isSidebarOpen ? 'space-y-1' : 'space-y-1.5 lg:space-y-1'}`}>
             {navItems.map((item) => {
               const isActive = item.exact 
                 ? pathname === item.href 
@@ -849,24 +874,42 @@ export default function MerchantLayout({
                   key={item.href}
                   href={item.href}
                   onClick={() => setIsSidebarOpen(false)}
-                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                  title={item.title}
+                  className={`relative flex transition-all ${
+                    isSidebarOpen
+                      ? 'items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold'
+                      : 'flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-center lg:flex-row lg:items-center lg:justify-between lg:px-3.5 lg:py-2.5 lg:text-xs lg:text-right'
+                  } ${
                     isActive
                       ? 'bg-brand-500 text-white shadow-md shadow-brand-500/25'
                       : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <item.icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                    <span>{item.title}</span>
+                  <div className={`flex items-center ${isSidebarOpen ? 'gap-2.5' : 'flex-col gap-1 lg:flex-row lg:gap-2.5'} min-w-0 w-full justify-center lg:justify-start`}>
+                    <item.icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                    <span className={isSidebarOpen ? 'truncate' : 'hidden lg:inline truncate'}>
+                      {item.title}
+                    </span>
+                    {!isSidebarOpen && (
+                      <span className="lg:hidden text-[9px] font-bold leading-tight truncate max-w-full">
+                        {item.shortTitle || item.title}
+                      </span>
+                    )}
                   </div>
 
                   {item.badge && (
-                    <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-black ${
+                    <span className={`${isSidebarOpen ? 'inline-flex' : 'hidden lg:inline-flex'} text-[9px] px-1.5 py-0.5 rounded-full font-black shrink-0 ${
                       isActive 
                         ? 'bg-white/20 text-white' 
                         : 'bg-accent/20 text-accent border border-accent/30'
                     }`}>
                       {item.badge}
+                    </span>
+                  )}
+
+                  {!isSidebarOpen && (item as any).shortBadge && (
+                    <span className="lg:hidden absolute top-1 left-1 min-w-[14px] h-[14px] px-1 rounded-full bg-red-500 text-white text-[8px] font-black flex items-center justify-center shadow-xs">
+                      {(item as any).shortBadge}
                     </span>
                   )}
                 </Link>
@@ -877,36 +920,42 @@ export default function MerchantLayout({
         </div>
 
         {/* Sidebar Footer */}
-        <div className="p-3 border-t border-slate-700/60 bg-[#091a2c]">
+        <div className={`${isSidebarOpen ? 'p-3' : 'p-1.5 lg:p-3'} border-t border-slate-700/60 bg-[#091a2c]`}>
           <button
             onClick={async () => {
               authEngine.logout();
               try { await fetch('/api/logout', { method: 'POST' }); } catch(e) {}
               router.push('/seenlogin5xa');
             }}
-            className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black text-white bg-red-700 hover:bg-red-800 active:scale-98 border border-red-600/80 transition-all shadow-md"
+            title="تسجيل الخروج"
+            className={`w-full flex items-center justify-center rounded-xl font-black text-white bg-red-700 hover:bg-red-800 active:scale-98 border border-red-600/80 transition-all shadow-md ${
+              isSidebarOpen ? 'gap-2 py-2.5 px-3 text-xs' : 'flex-col gap-0.5 py-2 px-1 text-[9px] lg:flex-row lg:gap-2 lg:py-2.5 lg:px-3 lg:text-xs'
+            }`}
           >
-            <LogOut className="w-4 h-4 text-white" />
-            <span>تسجيل الخروج</span>
+            <LogOut className="w-4 h-4 text-white shrink-0" />
+            <span className={isSidebarOpen ? 'inline' : 'hidden lg:inline'}>تسجيل الخروج</span>
+            {!isSidebarOpen && <span className="lg:hidden">خروج</span>}
           </button>
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col lg:mr-72 min-w-0">
+      {/* Main Content Area (Always offset to keep Sidebar permanently visible) */}
+      <div className="flex-1 flex flex-col mr-[68px] lg:mr-72 min-w-0">
         
         {/* Merchant Top Header Bar */}
-        <header className="sticky top-0 z-30 bg-white/90 dark:bg-slateDark-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-8 py-3 flex items-center justify-between">
+        <header className="sticky top-0 z-30 bg-white/90 dark:bg-slateDark-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-8 py-2.5 sm:py-3 flex items-center justify-between gap-2">
           
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
             <button
-              onClick={() => setIsSidebarOpen(true)}
-              className="lg:hidden p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl"
+              type="button"
+              onClick={() => setIsSidebarOpen((v) => !v)}
+              className="lg:hidden p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl shrink-0"
+              title="توسيع أو تصغير القائمة الجانبية"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
               <h2 className="text-xs sm:text-base font-bold text-slate-900 dark:text-white truncate">
                 {store.name}
               </h2>
@@ -914,28 +963,28 @@ export default function MerchantLayout({
                 <button
                   type="button"
                   onClick={() => setIsSwitchStoreOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/60 text-[11px] font-bold border border-teal-200 dark:border-teal-800 transition-colors shrink-0"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/60 text-[10px] sm:text-[11px] font-bold border border-teal-200 dark:border-teal-800 transition-colors shrink-0"
                   title="تبديل المتجر أو البروفايل"
                 >
                   <RefreshCw className="w-3 h-3 text-teal-600 dark:text-teal-400" />
                   <span className="hidden sm:inline">تبديل المتجر</span>
-                  <span className="px-1.5 py-0.2 text-[9px] bg-teal-200 dark:bg-teal-800 rounded font-mono">{merchantStores.length}</span>
+                  <span className="px-1 py-0.2 text-[9px] bg-teal-200 dark:bg-teal-800 rounded font-mono">{merchantStores.length}</span>
                 </button>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1 sm:gap-3 shrink-0">
             
             <div className="relative">
               <button 
                 onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-                className="relative p-2 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 rounded-full transition-colors"
+                className="relative p-1.5 sm:p-2 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 rounded-full transition-colors"
                 title="التنبيهات والإشعارات"
               >
-                <Bell className={`w-5 h-5 ${unreadCount > 0 ? 'text-brand-600 dark:text-brand-400' : ''}`} />
+                <Bell className={`w-4 h-4 sm:w-5 sm:h-5 ${unreadCount > 0 ? 'text-brand-600 dark:text-brand-400' : ''}`} />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center shadow-md animate-pulse">
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] sm:min-w-[18px] sm:h-[18px] px-1 rounded-full bg-red-500 text-white text-[9px] sm:text-[10px] font-bold flex items-center justify-center shadow-md animate-pulse">
                     {unreadCount > 9 ? '9+' : unreadCount}
                   </span>
                 )}
@@ -944,7 +993,7 @@ export default function MerchantLayout({
               {isNotificationsOpen && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setIsNotificationsOpen(false)}></div>
-                  <div className="absolute top-full left-0 mt-2 w-80 sm:w-96 bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl z-50 overflow-hidden animate-fadeIn text-right">
+                  <div className="absolute top-full left-0 mt-2 w-[calc(100vw-88px)] max-w-sm sm:w-96 bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl z-50 overflow-hidden animate-fadeIn text-right">
                     <div className="p-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/30">
                       <div className="flex items-center gap-2">
                         <Bell className="w-4 h-4 text-teal-600 dark:text-teal-400" />
@@ -1075,7 +1124,7 @@ export default function MerchantLayout({
             <Link
               href={`/store/${store.slug}`}
               target="_blank"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl text-[11px] sm:text-xs font-bold text-brand-600 bg-brand-50 hover:bg-brand-100 dark:bg-brand-950 dark:hover:bg-brand-900 border border-brand-200 dark:border-brand-800 transition-colors"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl text-[10px] sm:text-xs font-bold text-brand-600 bg-brand-50 hover:bg-brand-100 dark:bg-brand-950 dark:hover:bg-brand-900 border border-brand-200 dark:border-brand-800 transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{isServiceStore ? 'معاينة البروفايل' : 'معاينة المتجر'}</span>
@@ -1085,7 +1134,7 @@ export default function MerchantLayout({
             {/* Share Platform Link Button */}
             <button
               onClick={() => setIsShareModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition-colors"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl text-[10px] sm:text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition-colors"
               title="مشاركة رابط المنصة"
             >
               <Share2 className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />

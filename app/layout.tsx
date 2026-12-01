@@ -15,6 +15,7 @@ export const metadata: Metadata = {
 
 import { ThemeProvider } from '@/components/ThemeProvider';
 import FloatingWhatsApp from '@/components/FloatingWhatsApp';
+import VisibleScrollIndicator from '@/components/VisibleScrollIndicator';
 import { Toaster } from 'react-hot-toast';
 import { headers, cookies } from 'next/headers';
 import prisma from '@/lib/prisma';
@@ -119,6 +120,7 @@ export default async function RootLayout({
       <body className="bg-slate-50 text-slate-900 dark:bg-slateDark-950 dark:text-slate-100 min-h-screen flex flex-col font-sans selection:bg-brand-500 selection:text-white transition-colors duration-300">
         <ThemeProvider>
           {children}
+          <VisibleScrollIndicator />
           <FloatingWhatsApp />
           <Toaster position="top-center" toastOptions={{ 
             duration: 3000, 

@@ -1,8 +1,9 @@
 import StorefrontClient from './StorefrontClient';
-import { getStoreBySlugAction, getProductsByStoreAction } from '@/app/actions/store';
+import { getStoreBySlugAction, getProductsByStoreAction, getPlansAction } from '@/app/actions/store';
 import { getPublishedReviewsAction } from '@/app/actions/review';
 import { getCurrentCustomerAction } from '@/app/actions/customer-auth';
 import { getActiveStoreCouponsAction } from '@/app/actions/coupon';
+import { getCustomerOrdersAction } from '@/app/actions/order';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,21 +17,31 @@ export default async function CustomerStorefrontPage({
   params: { slug: string };
 }) {
   const slug = params.slug;
-  const store = await getStoreBySlugAction(slug);
+  const store = await getStoreBySlugAction(slug, true);
 
   if (!store) {
     return <StorefrontClient initialStore={null} serverFetched={true} />;
   }
 
-  const [products, reviewsRes, coupons, rawCustomer] = await Promise.all([
+  const [products, reviewsRes, coupons, rawCustomer, plans] = await Promise.all([
     getProductsByStoreAction(store.id),
     getPublishedReviewsAction(store.id),
-    getActiveStoreCouponsAction(store.id).catch(() => []),
+    getActiveStoreCouponsAction(store.id, true).catch(() => []),
     getCurrentCustomerAction().catch(() => null),
+    getPlansAction().catch(() => []),
   ]);
 
   const initialCustomer =
     rawCustomer && rawCustomer.storeId === store.id ? rawCustomer : null;
+
+  const initialCustomerOrders = initialCustomer
+    ? await getCustomerOrdersAction(
+        store.id,
+        initialCustomer.customerId,
+        'id',
+        initialCustomer.phone || undefined
+      ).catch(() => [])
+    : [];
 
   return (
     <StorefrontClient
@@ -41,6 +52,8 @@ export default async function CustomerStorefrontPage({
       )}
       initialCoupons={serializeForClient(Array.isArray(coupons) ? coupons : [])}
       initialCustomer={initialCustomer ? serializeForClient(initialCustomer) : null}
+      initialCustomerOrders={serializeForClient(Array.isArray(initialCustomerOrders) ? initialCustomerOrders : [])}
+      initialPlans={serializeForClient(Array.isArray(plans) ? plans : [])}
       serverFetched={true}
     />
   );

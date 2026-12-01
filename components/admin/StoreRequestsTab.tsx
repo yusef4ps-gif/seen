@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Store as StoreIcon, Phone, Clock, CheckCircle2, 
-  XCircle, Activity, Calendar, Mail, Crown, CreditCard, ExternalLink, Eye
+  XCircle, Activity, Calendar, Mail, Crown, CreditCard, ExternalLink, Eye, ShieldCheck
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getStoresAction, approveStoreRequestAction, rejectStoreRequestAction, deleteStoreAction, approvePlanUpgradeAction } from '@/app/actions/store';
@@ -14,6 +14,28 @@ export default function StoreRequestsTab() {
   const [stores, setStores] = useState<Store[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeSubTab, setActiveSubTab] = useState<'pending' | 'rejected' | 'upgrades'>('pending');
+  const [requestPermissions, setRequestPermissions] = useState<
+    Record<string, { marketingPixels: boolean; legalPages: boolean }>
+  >({});
+
+  const getPermissionsForRequest = (storeId: string) =>
+    requestPermissions[storeId] || { marketingPixels: false, legalPages: false };
+
+  const toggleRequestPermission = (
+    storeId: string,
+    key: 'marketingPixels' | 'legalPages'
+  ) => {
+    setRequestPermissions((prev) => {
+      const current = prev[storeId] || { marketingPixels: false, legalPages: false };
+      return {
+        ...prev,
+        [storeId]: {
+          ...current,
+          [key]: !current[key],
+        },
+      };
+    });
+  };
 
   const fetchStores = async () => {
     setIsLoading(true);
@@ -50,8 +72,9 @@ export default function StoreRequestsTab() {
       window.open(waLink, '_blank');
     }
 
+    const initialPerms = getPermissionsForRequest(id);
     toast.loading('جاري التفعيل...', { id: 'approve' });
-    const res = await approveStoreRequestAction(id);
+    const res = await approveStoreRequestAction(id, initialPerms);
     if (res.success) {
       toast.success('تم الموافقة وتفعيل المتجر بنجاح!', { id: 'approve' });
       fetchStores();
@@ -294,6 +317,39 @@ export default function StoreRequestsTab() {
                       <span>{formatDate(store.createdAt)}</span>
                     </div>
                   </div>
+
+                  {activeSubTab === 'pending' && (
+                    <div className="mt-3 p-3 rounded-2xl bg-slate-50 dark:bg-slateDark-950/60 border border-slate-200 dark:border-slateDark-800 space-y-2">
+                      <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
+                        <span>صلاحيات التاجر عند التفعيل (مخفية في البداية افتراضياً):</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-xs">
+                        <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={getPermissionsForRequest(store.id).marketingPixels}
+                            onChange={() => toggleRequestPermission(store.id, 'marketingPixels')}
+                            className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          />
+                          <span className="font-bold text-slate-700 dark:text-slate-200">
+                            إتاحة التسويق والبكسلات
+                          </span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={getPermissionsForRequest(store.id).legalPages}
+                            onChange={() => toggleRequestPermission(store.id, 'legalPages')}
+                            className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          />
+                          <span className="font-bold text-slate-700 dark:text-slate-200">
+                            إتاحة الصفحات القانونية
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 

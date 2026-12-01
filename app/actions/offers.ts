@@ -108,11 +108,17 @@ export async function createStoreOfferAction(data: {
     await invalidateStoreCache(store.slug);
     await invalidateStoreCache(store.id);
     try {
+      revalidatePath(`/merchant/${store.slug}`, 'layout');
       revalidatePath(`/merchant/${store.slug}/offers`, 'page');
       revalidatePath(`/store/${store.slug}`, 'page');
     } catch (e) {}
 
-    return { success: true, offer: newOffer };
+    return {
+      success: true,
+      offer: newOffer,
+      offers: config.offers,
+      sidebarEnabled: config.offersSidebarEnabled !== false,
+    };
   } catch (error: any) {
     console.error('Error creating offer:', error);
     return { success: false, error: error.message || 'حدث خطأ أثناء حفظ العرض' };
@@ -150,11 +156,16 @@ export async function deleteStoreOfferAction(storeId: string, offerId: string) {
     await invalidateStoreCache(store.slug);
     await invalidateStoreCache(store.id);
     try {
+      revalidatePath(`/merchant/${store.slug}`, 'layout');
       revalidatePath(`/merchant/${store.slug}/offers`, 'page');
       revalidatePath(`/store/${store.slug}`, 'page');
     } catch (e) {}
 
-    return { success: true };
+    return {
+      success: true,
+      offers: config.offers,
+      sidebarEnabled: config.offersSidebarEnabled !== false,
+    };
   } catch (error: any) {
     console.error('Error deleting offer:', error);
     return { success: false, error: error.message || 'حدث خطأ أثناء حذف العرض' };
@@ -192,11 +203,16 @@ export async function toggleStoreOfferAction(storeId: string, offerId: string) {
     await invalidateStoreCache(store.slug);
     await invalidateStoreCache(store.id);
     try {
+      revalidatePath(`/merchant/${store.slug}`, 'layout');
       revalidatePath(`/merchant/${store.slug}/offers`, 'page');
       revalidatePath(`/store/${store.slug}`, 'page');
     } catch (e) {}
 
-    return { success: true };
+    return {
+      success: true,
+      offers: config.offers,
+      sidebarEnabled: config.offersSidebarEnabled !== false,
+    };
   } catch (error: any) {
     console.error('Error toggling offer:', error);
     return { success: false, error: error.message || 'حدث خطأ أثناء تحديث حالة العرض' };
@@ -233,11 +249,16 @@ export async function setOffersSidebarEnabledAction(storeId: string, enabled: bo
     await invalidateStoreCache(store.slug);
     await invalidateStoreCache(store.id);
     try {
+      revalidatePath(`/merchant/${store.slug}`, 'layout');
       revalidatePath(`/merchant/${store.slug}/offers`, 'page');
       revalidatePath(`/store/${store.slug}`, 'page');
     } catch {}
 
-    return { success: true, enabled: config.offersSidebarEnabled };
+    return {
+      success: true,
+      enabled: config.offersSidebarEnabled,
+      offers: Array.isArray(config.offers) ? config.offers : [],
+    };
   } catch (error: any) {
     console.error('Error updating offers sidebar setting:', error);
     return { success: false, error: error.message || 'تعذر تحديث إعداد الشريط الجانبي' };

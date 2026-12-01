@@ -7,10 +7,11 @@ import {
   Save, CheckCircle2, Plus, Trash2, Building2, Phone, MapPin, Image as ImageIcon,
   Target, ShieldCheck, Sparkles, X, Share2, Globe, Linkedin
 } from 'lucide-react';
-import { Store, CurrencyCode, PaymentAccountConfig, ShippingMethod, PortfolioItem } from '@/lib/types';
+import { Store, CurrencyCode, PaymentAccountConfig, ShippingMethod, PortfolioItem, SubscriptionPlan } from '@/lib/types';
 import { getStoreBySlugAction, updateStoreAction, getPlansAction } from '@/app/actions/store';
 import { getSiteContentAction } from '@/app/actions/content';
 import { isAiAllowedForStore, isAiPlanAllowedForStore } from '@/lib/ai-access';
+import { isStoreFeatureAllowed, parseJsonObject } from '@/lib/store-permissions';
 import { updateMerchantCredentialsAction, getMerchantUserAction } from '@/app/actions/auth';
 import { generateApiKeyAction, getApiKeysAction, deleteApiKeyAction } from '@/app/actions/apiKey';
 import { generateLegalPageAction } from '@/app/actions/ai';
@@ -23,6 +24,7 @@ export default function MerchantSettingsPage() {
   const slug = params.slug as string;
 
   const [store, setStore] = useState<Store | null>(null);
+  const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [activeTab, setActiveTab] = useState<'general' | 'payments' | 'currencies' | 'shipping' | 'marketing' | 'accounting' | 'legal'>('general');
   const [apiKeys, setApiKeys] = useState<any[]>([]);
   const [isGeneratingKey, setIsGeneratingKey] = useState(false);
@@ -285,6 +287,7 @@ export default function MerchantSettingsPage() {
           }
 
           // Evaluate AI availability across all platform layers
+          setPlans(dbPlans || []);
           const globalAiEnabled = siteContentRes?.dictionary?.['ai_enabled'];
           const allowed = isAiAllowedForStore(
             s as any,
@@ -322,11 +325,22 @@ export default function MerchantSettingsPage() {
     }
   })();
 
+  const canUseMarketingPixels = store ? isStoreFeatureAllowed(store, plans, 'marketing_pixels') : false;
+  const canUseLegalPages = store ? isStoreFeatureAllowed(store, plans, 'legal_pages') : false;
+
   useEffect(() => {
     if (isServiceStore && (activeTab === 'shipping' || activeTab === 'accounting')) {
       setActiveTab('general');
+      return;
     }
-  }, [isServiceStore, activeTab]);
+    if (!canUseMarketingPixels && activeTab === 'marketing') {
+      setActiveTab('general');
+      return;
+    }
+    if (!canUseLegalPages && activeTab === 'legal') {
+      setActiveTab('general');
+    }
+  }, [isServiceStore, canUseMarketingPixels, canUseLegalPages, activeTab]);
 
   if (!store) {
     return (
@@ -343,7 +357,7 @@ export default function MerchantSettingsPage() {
     e.preventDefault();
     if (!store) return;
     
-    const currentThemeConfig = typeof store.themeConfig === 'string' ? JSON.parse(store.themeConfig || '{}') : (store.themeConfig || {});
+    const currentThemeConfig = parseJsonObject(store.themeConfig) || {};
     
     // If banner is updated, also synchronize hero_slider section slides so Theme Builder and Storefront stay in sync
     let syncedSections = currentThemeConfig.sections;
@@ -371,7 +385,7 @@ export default function MerchantSettingsPage() {
       },
       bannerUrl: banner || currentThemeConfig.bannerUrl,
       sections: syncedSections || currentThemeConfig.sections,
-      legalPages, 
+      legalPages: canUseLegalPages ? legalPages : currentThemeConfig.legalPages,
       storeType,
       allowDigitalProducts,
       professionalTitle,
@@ -388,7 +402,7 @@ export default function MerchantSettingsPage() {
       portfolioItems,
     };
 
-    const res = await updateStoreAction(store.id, {
+    const updatePayload: Record<string, any> = {
       name,
       email,
       customDomain: customDomain || null,
@@ -404,10 +418,14 @@ export default function MerchantSettingsPage() {
       customRates: JSON.stringify(ratesByBase),
       paymentAccounts: JSON.stringify(paymentAccounts),
       shippingMethods: JSON.stringify(shippingMethods),
-      marketingPixels: JSON.stringify(marketingPixels),
       socialLinks: JSON.stringify(socialLinks),
       themeConfig: JSON.stringify(updatedThemeConfig),
-    });
+    };
+    if (canUseMarketingPixels) {
+      updatePayload.marketingPixels = JSON.stringify(marketingPixels);
+    }
+
+    const res = await updateStoreAction(store.id, updatePayload);
 
     if (res.success && res.store) {
       setStore(res.store as any);
@@ -515,7 +533,7 @@ export default function MerchantSettingsPage() {
   };
 
   const handleGenerateLegal = async (type: 'privacy' | 'terms' | 'returns' | 'faq') => {
-    if (!store) return;
+    if (!store || !canUseLegalPages) return;
     setIsGeneratingLegal(type);
     try {
       const res = await generateLegalPageAction(store.name, store.category || 'متجر عام', type);
@@ -564,7 +582,12 @@ export default function MerchantSettingsPage() {
           { id: 'marketing', label: 'التسويق والبكسلات', icon: Target },
           { id: 'accounting', label: 'الربط المحاسبي (ERP)', icon: Database },
           { id: 'legal', label: 'الصفحات القانونية', icon: ShieldCheck },
-        ].filter(tab => !isServiceStore || (tab.id !== 'accounting' && tab.id !== 'shipping')).map((tab) => {
+        ].filter(tab => {
+          if (isServiceStore && (tab.id === 'accounting' || tab.id === 'shipping')) return false;
+          if (!canUseMarketingPixels && tab.id === 'marketing') return false;
+          if (!canUseLegalPages && tab.id === 'legal') return false;
+          return true;
+        }).map((tab) => {
           const Icon = tab.icon;
           return (
             <button
@@ -1081,15 +1104,15 @@ export default function MerchantSettingsPage() {
                     </label>
 
                     {/* Banner Overlay Style */}
-                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-between gap-2">
-                      <div className="text-right">
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="text-right min-w-0">
                         <div className="text-xs font-bold text-slate-800 dark:text-slate-200">تعتيم خلفية صورة الغلاف</div>
                         <div className="text-[10px] text-slate-500">درجة التظليل والتعتيم فوق الغلاف</div>
                       </div>
                       <select
                         value={bannerOverlayStyle}
                         onChange={(e) => setBannerOverlayStyle(e.target.value as any)}
-                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold outline-none shrink-0"
+                        className="w-full sm:w-auto max-w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold outline-none"
                       >
                         <option value="none">بدون تعتيم (ألوان حقيقية 100%)</option>
                         <option value="light">تعتيم خفيف (متوازن)</option>
@@ -1098,15 +1121,15 @@ export default function MerchantSettingsPage() {
                     </div>
 
                     {/* Banner Fit Mode */}
-                    <div className="sm:col-span-2 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-between gap-2">
-                      <div className="text-right">
+                    <div className="sm:col-span-2 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="text-right min-w-0">
                         <div className="text-xs font-bold text-slate-800 dark:text-slate-200">ملاءمة صورة الغلاف (لابتوب وجوال)</div>
                         <div className="text-[10px] text-slate-500">منع قص الرأس أو أطراف التصميم على الشاشات العريضة</div>
                       </div>
                       <select
                         value={bannerFit}
                         onChange={(e) => setBannerFit(e.target.value as any)}
-                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold outline-none shrink-0"
+                        className="w-full sm:w-auto max-w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold outline-none"
                       >
                         <option value="uncropped">إظهار الغلاف كاملاً بدون قص (موصى به)</option>
                         <option value="cover_top">ملء العرض مع حماية أعلى الصورة/الرأس</option>
@@ -1506,7 +1529,7 @@ export default function MerchantSettingsPage() {
           </div>
         )}
         {/* Tab 5: Marketing & Pixels */}
-        {activeTab === 'marketing' && (
+        {canUseMarketingPixels && activeTab === 'marketing' && (
           <div className="p-6 rounded-3xl bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slate-800 space-y-5">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -1657,7 +1680,7 @@ export default function MerchantSettingsPage() {
         )}
 
         {/* Tab 7: Legal Pages */}
-        {activeTab === 'legal' && (
+        {canUseLegalPages && activeTab === 'legal' && (
           <div className="p-6 rounded-3xl bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slate-800 space-y-6">
             <div className="border-b border-slate-100 dark:border-slate-800 pb-3 mb-4">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">

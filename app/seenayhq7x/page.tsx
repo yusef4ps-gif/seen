@@ -8,15 +8,17 @@ import {
   TrendingUp, Users, Radio, Search, ExternalLink, KeyRound, 
   ArrowRight, Sparkles, Edit, Check, Crown, Lock, LogOut, X, 
   AlertCircle, CheckCircle2, Menu, Trash2, Settings, Activity, 
-  Shield, Plus, Zap, Type, CreditCard, PlusCircle, User as UserIcon, RefreshCw, Cpu
+  Shield, Plus, Zap, Type, CreditCard, PlusCircle, User as UserIcon, RefreshCw, Cpu, Target
 } from 'lucide-react';
 import { storeEngine } from '@/lib/store-engine';
 import StoreRequestsTab from '@/components/admin/StoreRequestsTab';
 import SuperAdminsTab from '@/components/admin/SuperAdminsTab';
 import toast from 'react-hot-toast';
-import { getStoresAction, getPlatformStatsAction, deleteStoreAction, updateStoreAction, toggleStoreStatusAction, getPlansAction, updatePlansAction } from '@/app/actions/store';
+import { getStoresAction, getPlatformStatsAction, deleteStoreAction, updateStoreAction, updateStorePermissionsAction, toggleStoreStatusAction, getPlansAction, updatePlansAction } from '@/app/actions/store';
 import { authEngine } from '@/lib/auth-engine';
 import { Store, SubscriptionPlan, PlatformStats, SystemBroadcast, SubscriptionPlanTier, User as AuthUser, User, AVAILABLE_FEATURES } from '@/lib/types';
+import { getStoreExplicitFeatureOverride, parseJsonObject, resolveStorePermissionsSummary } from '@/lib/store-permissions';
+import { isAiAllowedForStore } from '@/lib/ai-access';
 import { defaultComparisonData, ComparisonCategory } from '@/lib/data/comparison';
 import { formatCurrency } from '@/lib/currency-engine';
 import BrandLogo from '@/components/BrandLogo';
@@ -118,6 +120,13 @@ export default function SuperAdminPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordSuccess, setPasswordSuccess] = useState('');
+
+  // Store Permissions Modal State
+  const [permissionsStore, setPermissionsStore] = useState<Store | null>(null);
+  const [permMarketingMode, setPermMarketingMode] = useState<'allow' | 'hide' | 'inherit'>('inherit');
+  const [permLegalMode, setPermLegalMode] = useState<'allow' | 'hide' | 'inherit'>('inherit');
+  const [permAiMode, setPermAiMode] = useState<'allow' | 'hide' | 'inherit'>('inherit');
+  const [isSavingPermissions, setIsSavingPermissions] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -323,6 +332,50 @@ export default function SuperAdminPage() {
       console.error(e);
     }
     refreshData();
+  };
+
+  const handleOpenPermissionsModal = (store: Store) => {
+    const mktOverride = getStoreExplicitFeatureOverride(store, 'marketing_pixels');
+    const legalOverride = getStoreExplicitFeatureOverride(store, 'legal_pages');
+    const cfg = parseJsonObject(store.themeConfig);
+    const aiExplicit =
+      typeof cfg?.permissions?.aiAdvisor === 'boolean'
+        ? cfg.permissions.aiAdvisor
+        : cfg?.hideAi === true
+        ? false
+        : undefined;
+
+    setPermMarketingMode(mktOverride === true ? 'allow' : mktOverride === false ? 'hide' : 'inherit');
+    setPermLegalMode(legalOverride === true ? 'allow' : legalOverride === false ? 'hide' : 'inherit');
+    setPermAiMode(aiExplicit === true ? 'allow' : aiExplicit === false ? 'hide' : 'inherit');
+    setPermissionsStore(store);
+  };
+
+  const handleSaveStorePermissions = async () => {
+    if (!permissionsStore || isSavingPermissions) return;
+    setIsSavingPermissions(true);
+    const toPayload = (mode: 'allow' | 'hide' | 'inherit'): boolean | null =>
+      mode === 'allow' ? true : mode === 'hide' ? false : null;
+
+    try {
+      const res = await updateStorePermissionsAction(permissionsStore.id, {
+        marketingPixels: toPayload(permMarketingMode),
+        legalPages: toPayload(permLegalMode),
+        aiAdvisor: toPayload(permAiMode),
+      });
+      if (res.success && res.store) {
+        setStores((prev) => prev.map((s) => (s.id === permissionsStore.id ? (res.store as any) : s)));
+        storeEngine.updateStore(permissionsStore.id, res.store as any);
+        toast.success('تم تحديث صلاحيات المتجر بنجاح ✓');
+        setPermissionsStore(null);
+      } else {
+        toast.error(res.error || 'تعذر حفظ الصلاحيات');
+      }
+    } catch (e: any) {
+      toast.error(e?.message || 'حدث خطأ أثناء حفظ الصلاحيات');
+    } finally {
+      setIsSavingPermissions(false);
+    }
   };
 
   // Start editing plan
@@ -1699,6 +1752,7 @@ export default function SuperAdminPage() {
                             const defaultCommission = plans.find(p => p.id === store.planTier)?.commissionRate || 0;
                             const currentCommission = store.customCommissionRate !== undefined ? store.customCommissionRate : defaultCommission;
                             const statusInfo = getSubscriptionExpiryInfo(store);
+                            const permSummary = resolveStorePermissionsSummary(store, plans);
 
                             return (
                             <tr key={store.id} className={`hover:bg-slate-50/70 dark:hover:bg-slateDark-800/40 transition-colors ${statusInfo.rowClass}`}>
@@ -1745,6 +1799,27 @@ export default function SuperAdminPage() {
                                   />
                                   <span className="text-[10px] font-bold text-slate-500">%</span>
                                 </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenPermissionsModal(store)}
+                                  className="flex flex-wrap items-center gap-1 pt-0.5 text-right"
+                                  title="تخصيص صلاحيات التاجر (التسويق والبكسلات والصفحات القانونية)"
+                                >
+                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                                    permSummary.marketingPixels.allowed
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                                      : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slateDark-950 dark:text-slate-400 dark:border-slateDark-700'
+                                  }`}>
+                                    البكسلات: {permSummary.marketingPixels.allowed ? 'متاح' : 'مخفي'}
+                                  </span>
+                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                                    permSummary.legalPages.allowed
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                                      : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slateDark-950 dark:text-slate-400 dark:border-slateDark-700'
+                                  }`}>
+                                    القانونية: {permSummary.legalPages.allowed ? 'متاح' : 'مخفي'}
+                                  </span>
+                                </button>
                               </td>
                               <td className="py-4 px-5">
                                 <div className="space-y-1">
@@ -1759,6 +1834,15 @@ export default function SuperAdminPage() {
                               </td>
                               <td className="py-4 px-5">
                                 <div className="flex items-center justify-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenPermissionsModal(store)}
+                                    className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slateDark-950 hover:bg-teal-50 hover:text-teal-600 hover:border-teal-200 border border-slate-200 dark:border-slateDark-700 transition-colors text-slate-600 dark:text-slate-300 flex items-center gap-1 text-[11px] font-bold"
+                                    title="صلاحيات الإضافات (البكسلات، الصفحات القانونية، الذكاء)"
+                                  >
+                                    <ShieldCheck className="w-4 h-4" />
+                                    <span>الصلاحيات</span>
+                                  </button>
                                   <Link
                                     href={`/merchant/${store.slug}`}
                                     className="p-2 rounded-xl bg-slate-50 dark:bg-slateDark-950 hover:bg-brand-50 hover:text-brand-600 border border-slate-200 dark:border-slateDark-700 transition-colors text-slate-500"
@@ -1906,6 +1990,154 @@ export default function SuperAdminPage() {
 
         </div>
       </main>
+
+      {/* Store Permissions Modal */}
+      {permissionsStore && (() => {
+        const currentSummary = resolveStorePermissionsSummary(permissionsStore, plans);
+        const aiPlanAllowed = isAiAllowedForStore({ ...permissionsStore, themeConfig: { ...(parseJsonObject(permissionsStore.themeConfig) || {}), hideAi: false, permissions: {} } } as any, plans, siteTexts['ai_enabled']);
+        const permissionItems: {
+          key: string;
+          title: string;
+          description: string;
+          mode: 'allow' | 'hide' | 'inherit';
+          setMode: React.Dispatch<React.SetStateAction<'allow' | 'hide' | 'inherit'>>;
+          inheritLabel: string;
+          icon: React.ReactNode;
+        }[] = [
+          {
+            key: 'marketing',
+            title: 'التسويق والبكسلات (Pixels)',
+            description: 'إظهار أو إخفاء تبويب بكسلات الإعلانات (Meta, TikTok, Snapchat, Google, X) في إعدادات صاحب المتجر.',
+            mode: permMarketingMode,
+            setMode: setPermMarketingMode,
+            inheritLabel: currentSummary.marketingPixels.planAllowed ? 'حسب الباقة (متاح)' : 'حسب الباقة (مخفي افتراضياً)',
+            icon: <Target className="w-4 h-4 text-teal-600" />,
+          },
+          {
+            key: 'legal',
+            title: 'الصفحات القانونية والسياسات',
+            description: 'إظهار أو إخفاء تبويب الصفحات القانونية (سياسة الخصوصية، الشروط، الاسترجاع، الأسئلة الشائعة) لصاحب المتجر.',
+            mode: permLegalMode,
+            setMode: setPermLegalMode,
+            inheritLabel: currentSummary.legalPages.planAllowed ? 'حسب الباقة (متاح)' : 'حسب الباقة (مخفي افتراضياً)',
+            icon: <ShieldCheck className="w-4 h-4 text-indigo-600" />,
+          },
+          {
+            key: 'ai',
+            title: 'مستشار والأدوات بالذكاء الاصطناعي',
+            description: 'منح أو حجب أدوات الذكاء الاصطناعي لصاحب المتجر بشكل مستقل عن الباقة.',
+            mode: permAiMode,
+            setMode: setPermAiMode,
+            inheritLabel: aiPlanAllowed ? 'حسب الباقة (متاح)' : 'حسب الباقة (مخفي)',
+            icon: <Sparkles className="w-4 h-4 text-amber-500" />,
+          },
+        ];
+
+        return (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-fadeIn" dir="rtl">
+            <div className="w-full max-w-lg bg-white dark:bg-slateDark-900 rounded-3xl p-6 sm:p-7 border border-slate-200 dark:border-slateDark-800 shadow-2xl relative space-y-5">
+              <button
+                type="button"
+                onClick={() => setPermissionsStore(null)}
+                className="absolute top-5 left-5 p-2 rounded-full text-slate-400 hover:text-slate-900 dark:hover:text-white bg-slate-50 dark:bg-slateDark-950 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <div className="space-y-1">
+                <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-teal-600" />
+                  <span>صلاحيات صاحب المتجر</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  المتجر: <strong className="text-slate-900 dark:text-white">{permissionsStore.name}</strong>
+                  {' • '}
+                  الباقة: <span className="font-mono font-bold uppercase text-brand-600">{permissionsStore.planTier}</span>
+                </p>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slateDark-950 border border-slate-200 dark:border-slateDark-800 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                بشكل افتراضي تكون ميزات <strong>التسويق والبكسلات</strong> و<strong>الصفحات القانونية</strong> مخفية في البداية لحين إتاحتها لصاحب المتجر من هنا أو من ميزات الباقة.
+              </div>
+
+              <div className="space-y-3.5 max-h-[60vh] overflow-y-auto pr-1 custom-scrollbar">
+                {permissionItems.map((item) => (
+                  <div
+                    key={item.key}
+                    className="p-4 rounded-2xl bg-slate-50/70 dark:bg-slateDark-950/60 border border-slate-200 dark:border-slateDark-800 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-2">
+                          {item.icon}
+                          <span>{item.title}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                          {item.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 bg-white dark:bg-slateDark-900 p-1 rounded-xl border border-slate-200 dark:border-slateDark-700">
+                      <button
+                        type="button"
+                        onClick={() => item.setMode('allow')}
+                        className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all ${
+                          item.mode === 'allow'
+                            ? 'bg-emerald-600 text-white shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slateDark-800'
+                        }`}
+                      >
+                        متاح (تفعيل)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => item.setMode('hide')}
+                        className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all ${
+                          item.mode === 'hide'
+                            ? 'bg-rose-600 text-white shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slateDark-800'
+                        }`}
+                      >
+                        مخفي (إيقاف)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => item.setMode('inherit')}
+                        className={`py-2 px-2 rounded-lg text-[10px] font-bold transition-all ${
+                          item.mode === 'inherit'
+                            ? 'bg-slate-800 dark:bg-brand-700 text-white shadow-sm'
+                            : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slateDark-800'
+                        }`}
+                      >
+                        {item.inheritLabel}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={handleSaveStorePermissions}
+                  disabled={isSavingPermissions}
+                  className="flex-1 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-60 text-white font-black text-xs shadow-lg shadow-teal-600/20 transition-all"
+                >
+                  {isSavingPermissions ? 'جاري الحفظ...' : 'حفظ الصلاحيات الآن'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPermissionsStore(null)}
+                  className="px-5 py-3 rounded-xl bg-slate-100 dark:bg-slateDark-800 text-slate-700 dark:text-slate-300 font-bold text-xs hover:bg-slate-200 dark:hover:bg-slateDark-700 transition-colors"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Change Password Modal */}
       {isPasswordModalOpen && (
