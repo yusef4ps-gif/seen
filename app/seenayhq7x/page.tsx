@@ -8,7 +8,7 @@ import {
   TrendingUp, Users, Radio, Search, ExternalLink, KeyRound, 
   ArrowRight, Sparkles, Edit, Check, Crown, Lock, LogOut, X, 
   AlertCircle, CheckCircle2, Menu, Trash2, Settings, Activity, 
-  Shield, Plus, Zap, Type, CreditCard, PlusCircle, User as UserIcon, RefreshCw, Cpu, Target
+  Shield, Plus, Zap, Type, CreditCard, PlusCircle, User as UserIcon, RefreshCw, Cpu, Target, Briefcase, LayoutGrid, Monitor
 } from 'lucide-react';
 import { storeEngine } from '@/lib/store-engine';
 import StoreRequestsTab from '@/components/admin/StoreRequestsTab';
@@ -26,6 +26,12 @@ import { getUserAction, updateUserAction } from '@/app/actions/user';
 import { getAdminSiteContentAction, updateSiteContentAction } from '@/app/actions/content';
 import { checkAuthStatusAction } from '@/app/actions/auth';
 import { getSubscriptionExpiryInfo } from '@/lib/store-helpers';
+import {
+  PLATFORM_OFFERING_MODE_KEY,
+  PLATFORM_OFFERING_OPTIONS,
+  PlatformOfferingMode,
+  normalizePlatformOfferingMode,
+} from '@/lib/platform-mode';
 
 const CSSDonutChart = ({ data }: { data: { label: string, value: number, color: string }[] }) => {
   const total = data.reduce((sum, item) => sum + item.value, 0);
@@ -74,8 +80,10 @@ export default function SuperAdminPage() {
   
   // Layout State
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'owner' | 'reports' | 'packages' | 'stores' | 'requests' | 'broadcasts' | 'texts' | 'ai' | 'admins'>('owner');
+  const [activeTab, setActiveTab] = useState<'owner' | 'reports' | 'packages' | 'stores' | 'requests' | 'broadcasts' | 'platform_mode' | 'texts' | 'ai' | 'admins'>('owner');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isSavingPlatformMode, setIsSavingPlatformMode] = useState(false);
+  const [savedPlatformMode, setSavedPlatformMode] = useState<PlatformOfferingMode>('both');
 
   // Search & Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -225,6 +233,7 @@ export default function SuperAdminPage() {
     getAdminSiteContentAction().then(res => {
       if (res.success && res.dictionary) {
         setSiteTexts(res.dictionary);
+        setSavedPlatformMode(normalizePlatformOfferingMode(res.dictionary[PLATFORM_OFFERING_MODE_KEY]));
       }
     });
   };
@@ -652,6 +661,7 @@ export default function SuperAdminPage() {
              <TabButton id="requests" label="طلبات المتاجر" icon={CheckCircle2} />
              <TabButton id="stores" label="مراقبة المتاجر" icon={StoreIcon} />
              <TabButton id="broadcasts" label="التنبيهات العامة" icon={Radio} />
+             <TabButton id="platform_mode" label="عرض المنصة للعملاء" icon={LayoutGrid} />
              <TabButton id="texts" label="نصوص الموقع" icon={Type} />
              <TabButton id="ai" label="إعدادات الذكاء الاصطناعي" icon={Cpu} />
              <TabButton id="admins" label="إدارة المدراء" icon={Users} />
@@ -811,6 +821,175 @@ export default function SuperAdminPage() {
           </div>
         )}
 
+        {activeTab === 'platform_mode' && (() => {
+          const selectedMode = normalizePlatformOfferingMode(siteTexts[PLATFORM_OFFERING_MODE_KEY]);
+          const hasPendingChange = selectedMode !== savedPlatformMode;
+
+          const handleSavePlatformMode = async (modeToSave: PlatformOfferingMode) => {
+            setIsSavingPlatformMode(true);
+            try {
+              const res = await updateSiteContentAction([
+                {
+                  key: PLATFORM_OFFERING_MODE_KEY,
+                  value: modeToSave,
+                  group: 'platform_display',
+                  label: 'وضع العرض الرئيسي للعملاء (صفحة مهنية / متجر / الاثنين معاً)',
+                },
+              ]);
+              if (res.success) {
+                setSavedPlatformMode(modeToSave);
+                setSiteTexts(prev => ({ ...prev, [PLATFORM_OFFERING_MODE_KEY]: modeToSave }));
+                toast.success('تم تحديث وضع العرض للعملاء في المنصة بنجاح');
+              } else {
+                toast.error(res.error || 'تعذر حفظ إعداد العرض');
+              }
+            } finally {
+              setIsSavingPlatformMode(false);
+            }
+          };
+
+          return (
+            <div className="space-y-6 animate-fadeIn">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slateDark-800 pb-4">
+                <div>
+                  <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
+                    <LayoutGrid className="w-6 h-6 text-teal-600" />
+                    <span>توجيه المنصة وخيارات التسجيل للعملاء</span>
+                  </h1>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    اختر ما يظهر لعملائك في الشاشة الرئيسية واللابتوب التفاعلي ومعالج التسجيل
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <RefreshTabButton />
+                </div>
+              </div>
+
+              {/* Active Status Banner */}
+              <div className="rounded-3xl bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slateDark-800 p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                    <Monitor className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-slate-500 dark:text-slate-400">الوضع المفعل حالياً للزوار على الموقع:</div>
+                    <div className="text-base font-black text-slate-900 dark:text-white mt-0.5">
+                      {PLATFORM_OFFERING_OPTIONS.find(o => o.id === savedPlatformMode)?.title}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSavePlatformMode(selectedMode)}
+                  disabled={isSavingPlatformMode}
+                  className="px-6 py-3 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-black text-xs sm:text-sm shadow-lg shadow-teal-600/20 active:scale-95 transition-all disabled:opacity-50 shrink-0"
+                >
+                  {isSavingPlatformMode
+                    ? 'جاري الحفظ والتطبيق...'
+                    : hasPendingChange
+                      ? 'حفظ وتطبيق الوضع الجديد على المنصة ✓'
+                      : 'حفظ الإعداد الحالي'}
+                </button>
+              </div>
+
+              {/* 3 Selectable Display Mode Cards */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                {PLATFORM_OFFERING_OPTIONS.map((option) => {
+                  const isSelected = selectedMode === option.id;
+                  const isLiveSaved = savedPlatformMode === option.id;
+                  const IconComp =
+                    option.id === 'service_only'
+                      ? Briefcase
+                      : option.id === 'store_only'
+                        ? StoreIcon
+                        : LayoutGrid;
+
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() =>
+                        setSiteTexts(prev => ({
+                          ...prev,
+                          [PLATFORM_OFFERING_MODE_KEY]: option.id,
+                        }))
+                      }
+                      className={`text-right rounded-3xl p-6 border-2 transition-all flex flex-col justify-between gap-5 ${
+                        isSelected
+                          ? 'border-teal-600 bg-teal-50/40 dark:bg-teal-950/30 shadow-xl ring-2 ring-teal-500/20'
+                          : 'border-slate-200 dark:border-slateDark-800 bg-white dark:bg-slateDark-900 hover:border-teal-400/60'
+                      }`}
+                    >
+                      <div className="space-y-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${
+                            isSelected
+                              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/25'
+                              : 'bg-slate-100 dark:bg-slateDark-800 text-slate-600 dark:text-slate-300'
+                          }`}>
+                            <IconComp className="w-6 h-6" />
+                          </div>
+                          <div className="flex flex-col items-end gap-1.5">
+                            <span className="text-[10px] font-black px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slateDark-800 text-slate-600 dark:text-slate-300">
+                              {option.badge}
+                            </span>
+                            {isLiveSaved && (
+                              <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                                مفعل الآن ✓
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div>
+                          <h3 className="text-base font-black text-slate-900 dark:text-white leading-snug">
+                            {option.title}
+                          </h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
+                            {option.desc}
+                          </p>
+                        </div>
+
+                        <ul className="space-y-2 pt-1">
+                          {option.bullets.map((b, idx) => (
+                            <li key={idx} className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 font-medium">
+                              <Check className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                              <span>{b}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className={`w-full py-2.5 rounded-xl text-center text-xs font-black transition-colors ${
+                        isSelected
+                          ? 'bg-teal-600 text-white'
+                          : 'bg-slate-100 dark:bg-slateDark-800 text-slate-600 dark:text-slate-300'
+                      }`}>
+                        {isSelected ? '✓ محدد للاعتماد' : 'اختر هذا الوضع'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Impact Note + Quick Save */}
+              <div className="rounded-2xl bg-slate-100/80 dark:bg-slateDark-900 border border-slate-200 dark:border-slateDark-800 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+                <div className="text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
+                  <strong>ملاحظة:</strong> عند التبديل إلى <span className="text-teal-600 dark:text-teal-400 font-bold">إنشاء الصفحة المهنية فقط</span> أو <span className="text-teal-600 dark:text-teal-400 font-bold">إنشاء المتجر الإلكتروني فقط</span>، يتم تحديث الصفحة الرئيسية، اللابتوب التفاعلي، الشريط العلوي، ومعالج الإنشاء <code className="px-1.5 py-0.5 rounded bg-white dark:bg-slateDark-950 font-mono text-[11px]" dir="ltr">/create-store</code> تلقائياً وفوراً دون السماح بإنشاء النوع المخفي.
+                </div>
+                <Link
+                  href="/"
+                  target="_blank"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white dark:bg-slateDark-800 border border-slate-200 dark:border-slateDark-700 font-bold text-slate-700 dark:text-slate-200 hover:border-teal-500 transition-colors shrink-0"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-teal-600" />
+                  <span>معاينة الصفحة الرئيسية</span>
+                </Link>
+              </div>
+            </div>
+          );
+        })()}
+
         {activeTab === 'texts' && (
              <div className="space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slateDark-800 pb-4">
@@ -841,28 +1020,28 @@ export default function SuperAdminPage() {
                       <label className="block text-[11px] font-bold text-slate-500">الجملة الترحيبية العلوية (الشارة)</label>
                       <input
                         type="text"
-                        value={siteTexts['hero_eyebrow'] || 'منصة سِين (SEEN) • متجرك بضغطة زر واحدة في اليمن'}
-                        onChange={(e) => setSiteTexts({ ...siteTexts, hero_eyebrow: e.target.value })}
+                        value={siteTexts['landing_hero_badge'] ?? 'منصة سِين'}
+                        onChange={(e) => setSiteTexts({ ...siteTexts, landing_hero_badge: e.target.value })}
                         className="w-full px-4 py-2.5 text-sm rounded-xl bg-slate-50 dark:bg-slateDark-950 border border-slate-200 dark:border-slateDark-700 outline-none focus:border-brand-500 transition-colors"
                       />
                     </div>
                     
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-1.5">
-                        <label className="block text-[11px] font-bold text-slate-500">العنوان الرئيسي (الجزء الأول باللون العادي)</label>
+                        <label className="block text-[11px] font-bold text-slate-500">العنوان الرئيسي (الجزء الأول باللون الداكن)</label>
                         <input
                           type="text"
-                          value={siteTexts['hero_title_part1'] || 'جاهز تنظم تجارتك الإلكترونية وتبدأ'}
-                          onChange={(e) => setSiteTexts({ ...siteTexts, hero_title_part1: e.target.value })}
+                          value={siteTexts['landing_hero_title_1'] ?? 'كل ما تقدمه،'}
+                          onChange={(e) => setSiteTexts({ ...siteTexts, landing_hero_title_1: e.target.value })}
                           className="w-full px-4 py-2.5 text-sm rounded-xl bg-slate-50 dark:bg-slateDark-950 border border-slate-200 dark:border-slateDark-700 outline-none focus:border-brand-500 transition-colors"
                         />
                       </div>
                       <div className="space-y-1.5">
-                        <label className="block text-[11px] font-bold text-slate-500">العنوان الرئيسي (الجزء الثاني باللون المتدرج)</label>
+                        <label className="block text-[11px] font-bold text-slate-500">العنوان الرئيسي (الجزء الثاني باللون الفيروزي)</label>
                         <input
                           type="text"
-                          value={siteTexts['hero_title_part2'] || 'مرحلة التوسع والنمو'}
-                          onChange={(e) => setSiteTexts({ ...siteTexts, hero_title_part2: e.target.value })}
+                          value={siteTexts['landing_hero_title_2'] ?? 'يبدأ من مساحة خاصة به.'}
+                          onChange={(e) => setSiteTexts({ ...siteTexts, landing_hero_title_2: e.target.value })}
                           className="w-full px-4 py-2.5 text-sm rounded-xl bg-slate-50 dark:bg-slateDark-950 border border-slate-200 dark:border-slateDark-700 outline-none focus:border-brand-500 transition-colors"
                         />
                       </div>
@@ -872,8 +1051,8 @@ export default function SuperAdminPage() {
                       <label className="block text-[11px] font-bold text-slate-500">النص الفرعي (الوصف)</label>
                       <textarea
                         rows={3}
-                        value={siteTexts['hero_subtitle'] || 'منصة سِين (SEEN) السحابية المتكاملة تمكنك من إطلاق متجر فاخر بهوية بصرية استثنائية، وإدارة المنتجات والمخزون، مع دعم أصيل لمحفظات الدفع والشحن في عدن وصنعاء.'}
-                        onChange={(e) => setSiteTexts({ ...siteTexts, hero_subtitle: e.target.value })}
+                        value={siteTexts['landing_hero_subtitle'] ?? 'سواء كنت تاجراً تبيع المنتجات، أو مستقلاً تقدم الخدمات، أو مدرباً ومستشاراً تبيع خبرتك ومعرفتك، تمنحك سِين الأدوات لإنشاء مساحتك الرقمية وعرض ما تقدمه والبيع عبر الإنترنت.'}
+                        onChange={(e) => setSiteTexts({ ...siteTexts, landing_hero_subtitle: e.target.value })}
                         className="w-full px-4 py-2.5 text-sm rounded-xl bg-slate-50 dark:bg-slateDark-950 border border-slate-200 dark:border-slateDark-700 outline-none focus:border-brand-500 transition-colors"
                       />
                     </div>

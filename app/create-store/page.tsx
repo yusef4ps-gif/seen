@@ -15,6 +15,15 @@ import { createStoreAction, checkMerchantCredentialsAction } from '@/app/actions
 import { ThemeConfig, ThemePreset, CurrencyCode } from '@/lib/types';
 import { THEME_PRESETS } from '@/lib/theme-presets';
 import { checkAuthStatusAction } from '@/app/actions/auth';
+import { getSiteContentAction } from '@/app/actions/content';
+import {
+  PLATFORM_OFFERING_MODE_KEY,
+  PlatformOfferingMode,
+  isServiceCreationAllowed,
+  isStoreCreationAllowed,
+  normalizePlatformOfferingMode,
+  resolveStoreCreationType,
+} from '@/lib/platform-mode';
 import BrandLogo from '@/components/BrandLogo';
 import ImageUploader from '@/components/ImageUploader';
 
@@ -26,16 +35,49 @@ export default function CreateStorePage() {
   const [isPendingApproval, setIsPendingApproval] = useState(false);
   const [createdStoreSlug, setCreatedStoreSlug] = useState('');
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
-
-  React.useEffect(() => {
-    setIsCheckingAuth(false);
-  }, []);
+  const [platformMode, setPlatformMode] = useState<PlatformOfferingMode>('both');
 
   // Store Basic Information
   const [storeName, setStoreName] = useState('');
   const [slug, setSlug] = useState('');
   const [category, setCategory] = useState('أزياء وملابس وعبايات');
   const [storeType, setStoreType] = useState<'PHYSICAL' | 'SERVICE'>('PHYSICAL');
+
+  React.useEffect(() => {
+    let active = true;
+    const requestedType =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('type')
+        : null;
+
+    getSiteContentAction()
+      .then((res) => {
+        if (!active) return;
+        const mode = normalizePlatformOfferingMode(
+          res?.success ? res?.dictionary?.[PLATFORM_OFFERING_MODE_KEY] : undefined
+        );
+        setPlatformMode(mode);
+        const resolvedType = resolveStoreCreationType(mode, requestedType);
+        setStoreType(resolvedType);
+        if (resolvedType === 'SERVICE') {
+          setCategory('محاماة واستشارات قانونية');
+          const servicePreset = THEME_PRESETS.find((p) => p.id === 'service-expert') || THEME_PRESETS[0];
+          setSelectedPresetId(servicePreset.id);
+          setCustomPrimaryColor('#0d9488');
+          setCustomFont(servicePreset.config.typography.fontFamily as any);
+          setCustomBorderRadius(servicePreset.config.layout.borderRadius as any);
+          setStoreServices((prev) => ({ ...prev, delivery: false }));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsCheckingAuth(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
   const [professionalTitle, setProfessionalTitle] = useState('');
   const [city, setCity] = useState('عدن');
   const [phone, setPhone] = useState('');
@@ -415,10 +457,15 @@ export default function CreateStorePage() {
               {/* Business Model Selection Cards */}
               <div className="space-y-2">
                 <label className="block text-xs font-black text-slate-800 dark:text-slate-200">
-                  نوع المتجر أو البروفايل المهني <span className="text-red-500">*</span>
+                  {platformMode === 'service_only'
+                    ? 'إنشاء الصفحة المهنية والخدمات الاستشارية'
+                    : platformMode === 'store_only'
+                      ? 'إنشاء المتجر الإلكتروني'
+                      : <>نوع المتجر أو البروفايل المهني <span className="text-red-500">*</span></>}
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={`grid grid-cols-1 ${platformMode === 'both' ? 'sm:grid-cols-2' : ''} gap-3`}>
                   {/* Option 1: Physical Store */}
+                  {isStoreCreationAllowed(platformMode) && (
                   <div
                     onClick={() => {
                       setStoreType('PHYSICAL');
@@ -454,8 +501,10 @@ export default function CreateStorePage() {
                       </p>
                     </div>
                   </div>
+                  )}
 
                   {/* Option 2: Service Profile */}
+                  {isServiceCreationAllowed(platformMode) && (
                   <div
                     onClick={() => {
                       setStoreType('SERVICE');
@@ -490,6 +539,7 @@ export default function CreateStorePage() {
                       </p>
                     </div>
                   </div>
+                  )}
                 </div>
               </div>
 

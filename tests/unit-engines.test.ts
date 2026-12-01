@@ -4,6 +4,15 @@ import { convertCurrency, formatCurrency } from '../lib/currency-engine';
 import { calculateInventoryOverview } from '../lib/inventory-engine';
 import { isAiAllowedForStore } from '../lib/ai-access';
 import { isStoreFeatureAllowed, resolveStorePermissionsSummary } from '../lib/store-permissions';
+import {
+  normalizePlatformOfferingMode,
+  isServiceCreationAllowed,
+  isStoreCreationAllowed,
+  getAllowedStoreCreationTypes,
+  resolveStoreCreationType,
+  resolveEffectiveLandingChoice,
+  validateRequestedStoreCreationType,
+} from '../lib/platform-mode';
 import { getSubscriptionExpiryInfo } from '../lib/store-helpers';
 import {
   isStoreOfferCurrentlyActive,
@@ -553,4 +562,40 @@ test('store-permissions: hides marketing_pixels & legal_pages by default and res
     isAiAllowedForStore({ id: 's-ai2', planTier: 'pro', themeConfig: { permissions: { aiAdvisor: false } } } as any, [{ id: 'pro', features: ['ai_advisor'] }] as any, 'true'),
     false
   );
+});
+
+test('platform-mode: normalizes and enforces both, service_only, and store_only options accurately', () => {
+  assert.equal(normalizePlatformOfferingMode(undefined), 'both');
+  assert.equal(normalizePlatformOfferingMode('invalid_val'), 'both');
+  assert.equal(normalizePlatformOfferingMode('service_only'), 'service_only');
+  assert.equal(normalizePlatformOfferingMode(' STORE_ONLY '), 'store_only');
+
+  // BOTH mode
+  assert.equal(isServiceCreationAllowed('both'), true);
+  assert.equal(isStoreCreationAllowed('both'), true);
+  assert.deepEqual(getAllowedStoreCreationTypes('both'), ['PHYSICAL', 'SERVICE']);
+  assert.equal(resolveStoreCreationType('both', 'service'), 'SERVICE');
+  assert.equal(resolveStoreCreationType('both', 'store'), 'PHYSICAL');
+  assert.equal(resolveEffectiveLandingChoice('both', 'store'), 'store');
+  assert.equal(resolveEffectiveLandingChoice('both', 'service'), 'service');
+  assert.equal(validateRequestedStoreCreationType('both', 'PHYSICAL').allowed, true);
+  assert.equal(validateRequestedStoreCreationType('both', 'SERVICE').allowed, true);
+
+  // SERVICE_ONLY mode
+  assert.equal(isServiceCreationAllowed('service_only'), true);
+  assert.equal(isStoreCreationAllowed('service_only'), false);
+  assert.deepEqual(getAllowedStoreCreationTypes('service_only'), ['SERVICE']);
+  assert.equal(resolveStoreCreationType('service_only', 'store'), 'SERVICE');
+  assert.equal(resolveEffectiveLandingChoice('service_only', 'store'), 'service');
+  assert.equal(validateRequestedStoreCreationType('service_only', 'PHYSICAL').allowed, false);
+  assert.equal(validateRequestedStoreCreationType('service_only', 'SERVICE').allowed, true);
+
+  // STORE_ONLY mode
+  assert.equal(isServiceCreationAllowed('store_only'), false);
+  assert.equal(isStoreCreationAllowed('store_only'), true);
+  assert.deepEqual(getAllowedStoreCreationTypes('store_only'), ['PHYSICAL']);
+  assert.equal(resolveStoreCreationType('store_only', 'service'), 'PHYSICAL');
+  assert.equal(resolveEffectiveLandingChoice('store_only', 'service'), 'store');
+  assert.equal(validateRequestedStoreCreationType('store_only', 'SERVICE').allowed, false);
+  assert.equal(validateRequestedStoreCreationType('store_only', 'PHYSICAL').allowed, true);
 });

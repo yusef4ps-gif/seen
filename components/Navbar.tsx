@@ -2,27 +2,52 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { 
-  Sparkles, Menu, X, ShieldCheck, Palette, 
-  User, ArrowLeft, ArrowUpRight, LogIn, ChevronDown, 
-  Building2, ShoppingBag, LogOut 
+import {
+  Sparkles,
+  Menu,
+  X,
+  User,
+  ArrowLeft,
+  Building2,
+  ShoppingBag,
+  LogIn,
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import ThemeToggle from './ThemeToggle';
 import { authEngine } from '@/lib/auth-engine';
 import { User as AuthUser } from '@/lib/types';
+import {
+  LandingPreviewFocus,
+  PlatformOfferingMode,
+  isServiceCreationAllowed,
+  isStoreCreationAllowed,
+} from '@/lib/platform-mode';
 
-export default function Navbar() {
+interface NavbarProps {
+  platformMode?: PlatformOfferingMode;
+  onSelectPreview?: (focus: LandingPreviewFocus) => void;
+}
+
+export default function Navbar({
+  platformMode = 'both',
+  onSelectPreview,
+}: NavbarProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
-  const [isAuthLoaded, setIsAuthLoaded] = useState(false);
+
+  const serviceAllowed = isServiceCreationAllowed(platformMode);
+  const storeAllowed = isStoreCreationAllowed(platformMode);
+
+  const primaryCreateHref =
+    platformMode === 'service_only'
+      ? '/create-store?type=service'
+      : platformMode === 'store_only'
+        ? '/create-store?type=store'
+        : '/create-store';
 
   useEffect(() => {
-    // Read session on mount
     const user = authEngine.getCurrentUser();
-    // Hide super admin entirely from the public navbar
     setCurrentUser(user?.role === 'SUPER_ADMIN' ? null : user);
-    setIsAuthLoaded(true);
   }, []);
 
   const handleLogout = () => {
@@ -31,126 +56,151 @@ export default function Navbar() {
     window.location.href = '/';
   };
 
+  const handlePreviewJump = (focus: LandingPreviewFocus) => {
+    setIsMobileMenuOpen(false);
+    if (onSelectPreview) {
+      onSelectPreview(focus);
+    }
+  };
+
   return (
-    <header className="sticky top-0 z-50 w-full pt-2 sm:pt-3 px-3 sm:px-6 transition-all duration-300">
-      <div className="max-w-7xl mx-auto">
-        <div className="relative flex items-center justify-between h-16 sm:h-18 px-4 sm:px-6 rounded-3xl bg-white/80 dark:bg-slateDark-900/80 backdrop-blur-xl border border-brand-500/20 shadow-lg shadow-brand-950/5 dark:shadow-black/40 transition-all">
-          
-          {/* Brand Logo & Tagline */}
-          <div className="flex items-center gap-6">
-            <BrandLogo size="md" />
+    <header className="sticky top-0 z-50 w-full bg-white/90 dark:bg-[#06131d]/90 backdrop-blur-xl border-b border-slate-200/70 dark:border-slate-800/80 transition-colors">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6">
+        <div className="flex items-center justify-between h-16 sm:h-18 gap-4">
+          {/* Brand Logo */}
+          <BrandLogo size="md" />
 
-            {/* Desktop Nav Links */}
-            <nav className="hidden lg:flex items-center gap-1">
-              <Link 
-                href="/" 
-                className="px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 hover:text-brand-600 dark:hover:text-brand-300 rounded-full transition-colors"
-              >
-                الرئيسية
-              </Link>
-              <Link 
-                href="/#pricing" 
-                className="px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-brand-600 dark:hover:text-brand-300 rounded-full transition-colors"
-              >
-                الباقات
-              </Link>
-              <Link 
-                href="/#quiz" 
-                className="px-3.5 py-2 text-xs sm:text-sm font-bold text-accent hover:text-accent-600 rounded-full transition-colors flex items-center gap-1"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>مرشد الباقات</span>
-              </Link>
-              <Link 
-                href="/create-store" 
-                className="px-3.5 py-2 text-xs sm:text-sm font-bold text-[#14b8a6] hover:text-[#0f2b48] dark:hover:text-[#5eead4] rounded-full transition-colors flex items-center gap-1"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#14b8a6]" />
-                <span>إنشاء متجر</span>
-              </Link>
-              <Link 
-                href="/#compare" 
-                className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-brand-600 rounded-full transition-colors"
-              >
-                المقارنة
-              </Link>
-            </nav>
-          </div>
+          {/* Desktop Center Nav Matching Mockup */}
+          <nav className="hidden lg:flex items-center gap-1">
+            <Link
+              href="/"
+              className="px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 hover:text-teal-600 dark:hover:text-teal-400 rounded-full transition-colors"
+            >
+              الرئيسية
+            </Link>
 
-          {/* Action Area with Dynamic Role-Based Buttons */}
-          <div className="flex items-center gap-2 sm:gap-2.5">
-            <ThemeToggle />
-            
-            {/* If Logged In as STORE_OWNER or STORE_STAFF */}
-            {(currentUser?.role === 'STORE_OWNER' || currentUser?.role === 'STORE_STAFF') && (
+            {storeAllowed && (
               <Link
-                href={currentUser.storeSlug ? `/merchant/${currentUser.storeSlug}` : '/create-store'}
-                className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 text-xs font-bold text-brand-700 dark:text-brand-300 bg-brand-50 dark:bg-brand-950/60 border border-brand-200 dark:border-brand-800 rounded-full hover:bg-brand-100 transition-all"
+                href="/#choose-space"
+                onClick={() => handlePreviewJump('store')}
+                className="px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 rounded-full transition-colors"
               >
-                <Building2 className="w-3.5 h-3.5 text-brand-600" />
-                <span>لوحة متجري 🏪</span>
+                المتاجر الإلكترونية
               </Link>
             )}
 
-            {/* If Logged In as CUSTOMER */}
+            <Link
+              href="/#features"
+              className="px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 rounded-full transition-colors"
+            >
+              المميزات
+            </Link>
+
+            <Link
+              href="/#how-it-works"
+              className="px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 rounded-full transition-colors"
+            >
+              كيف تعمل؟
+            </Link>
+
+            {serviceAllowed && (
+              <Link
+                href="/#choose-space"
+                onClick={() => handlePreviewJump('service')}
+                className="px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 rounded-full transition-colors"
+              >
+                الصفحات المهنية
+              </Link>
+            )}
+
+            <Link
+              href="/#pricing"
+              className="px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 rounded-full transition-colors"
+            >
+              الأسعار
+            </Link>
+          </nav>
+
+          {/* Left Action Controls */}
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <ThemeToggle />
+
+            {/* Merchant Dashboard Pill */}
+            {(currentUser?.role === 'STORE_OWNER' || currentUser?.role === 'STORE_STAFF') && (
+              <Link
+                href={currentUser.storeSlug ? `/merchant/${currentUser.storeSlug}` : primaryCreateHref}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 rounded-full hover:bg-teal-100 transition-all"
+              >
+                <Building2 className="w-3.5 h-3.5 text-teal-600" />
+                <span>لوحة متجري</span>
+              </Link>
+            )}
+
+            {/* Customer Account Pill */}
             {currentUser?.role === 'CUSTOMER' && (
               <Link
                 href="/profile"
-                className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 rounded-full hover:bg-purple-100 transition-all"
+                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 rounded-full hover:bg-teal-100 transition-all"
               >
-                <ShoppingBag className="w-3.5 h-3.5 text-purple-600" />
-                <span>حسابي وطلباتي 🛍️</span>
+                <ShoppingBag className="w-3.5 h-3.5 text-teal-600" />
+                <span>حسابي وطلباتي</span>
               </Link>
             )}
 
-            {/* Profile Link (Only if logged in) */}
-            {currentUser && (
+            {/* Logged In User Link */}
+            {currentUser ? (
               <Link
                 href="/profile"
-                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:text-brand-600 hover:bg-brand-50/70 dark:hover:bg-slate-800 rounded-full transition-all"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:text-teal-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-all"
                 title="الملف الشخصي"
               >
-                <User className="w-4 h-4 text-brand-600" />
+                <User className="w-4 h-4 text-teal-600" />
                 <span className="hidden sm:inline">{currentUser.name.split(' ')[0]}</span>
+              </Link>
+            ) : (
+              <Link
+                href="/login"
+                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 hover:text-teal-600 rounded-full transition-colors"
+              >
+                <LogIn className="w-4 h-4 text-teal-600" />
+                <span>تسجيل الدخول</span>
               </Link>
             )}
 
-            {/* Create Store CTA Button */}
+            {/* Primary CTA Button */}
             <Link
-              href="/create-store"
-              className="relative inline-flex items-center gap-1.5 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-[#0f2b48] via-[#144b7a] to-[#14b8a6] hover:from-[#143d67] hover:to-[#0d9488] rounded-full shadow-md shadow-[#0f2b48]/20 active:scale-95 transition-all group"
+              href={primaryCreateHref}
+              className="inline-flex items-center gap-1.5 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white bg-[#0d9488] hover:bg-[#0f766e] rounded-full shadow-md shadow-teal-600/20 active:scale-95 transition-all"
             >
-              <Sparkles className="w-4 h-4 text-[#2dd4bf] transition-transform group-hover:rotate-12" />
-              <span>أنشئ متجرك 🚀</span>
+              <span>ابدأ الآن</span>
+              <ArrowLeft className="w-4 h-4" />
             </Link>
 
             {/* Mobile Menu Button */}
             <button
+              type="button"
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
               className="lg:hidden p-2 rounded-2xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
               aria-label="القائمة"
             >
-              {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5 text-brand-600" />}
+              {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5 text-teal-600" />}
             </button>
-
           </div>
-
         </div>
 
-        {/* Mobile Navigation Drawer */}
+        {/* Mobile Drawer */}
         {isMobileMenuOpen && (
-          <div className="lg:hidden mt-2 p-4 rounded-3xl bg-white/95 dark:bg-slateDark-900/95 backdrop-blur-2xl border border-brand-500/20 shadow-2xl space-y-3 animate-slide-up text-right">
-            
-            {/* User Profile Header in Mobile Menu */}
+          <div className="lg:hidden py-3 border-t border-slate-100 dark:border-slate-800 space-y-2 text-right animate-fadeIn">
             {currentUser && (
-              <div className="p-3 rounded-2xl bg-brand-50 dark:bg-brand-950/60 border border-brand-200 dark:border-brand-800 flex items-center justify-between">
+              <div className="p-3 rounded-2xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 flex items-center justify-between">
                 <div>
                   <div className="text-xs font-bold text-slate-900 dark:text-white">{currentUser.name}</div>
-                  <div className="text-[10px] text-brand-600 font-medium">{currentUser.role}</div>
+                  <div className="text-[10px] text-teal-600 font-medium">{currentUser.role}</div>
                 </div>
                 <button
+                  type="button"
                   onClick={handleLogout}
-                  className="px-2.5 py-1 rounded-lg bg-red-100 dark:bg-red-950 text-red-600 text-[10px] font-bold"
+                  className="px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-950 text-rose-600 text-[10px] font-bold"
                 >
                   خروج
                 </button>
@@ -160,60 +210,84 @@ export default function Navbar() {
             <Link
               href="/"
               onClick={() => setIsMobileMenuOpen(false)}
-              className="block p-3 rounded-2xl text-xs font-bold hover:bg-brand-50 dark:hover:bg-slate-800"
+              className="block px-3.5 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               الرئيسية
+            </Link>
+
+            {storeAllowed && (
+              <Link
+                href="/#choose-space"
+                onClick={() => handlePreviewJump('store')}
+                className="block px-3.5 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                المتاجر الإلكترونية (معاينة وتجربة)
+              </Link>
+            )}
+
+            {serviceAllowed && (
+              <Link
+                href="/#choose-space"
+                onClick={() => handlePreviewJump('service')}
+                className="block px-3.5 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                الصفحات المهنية (معاينة وتجربة)
+              </Link>
+            )}
+
+            <Link
+              href="/#features"
+              onClick={() => setIsMobileMenuOpen(false)}
+              className="block px-3.5 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              المميزات
+            </Link>
+            <Link
+              href="/#how-it-works"
+              onClick={() => setIsMobileMenuOpen(false)}
+              className="block px-3.5 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              كيف تعمل؟
             </Link>
             <Link
               href="/#pricing"
               onClick={() => setIsMobileMenuOpen(false)}
-              className="block p-3 rounded-2xl text-xs font-bold hover:bg-brand-50 dark:hover:bg-slate-800"
+              className="block px-3.5 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
             >
-              الباقات والأسعار
-            </Link>
-            <Link
-              href="/#quiz"
-              onClick={() => setIsMobileMenuOpen(false)}
-              className="block p-3 rounded-2xl text-xs font-bold text-accent hover:bg-accent-50/50"
-            >
-              ✨ مرشد الباقات الذكي (Quiz)
+              الأسعار والباقات
             </Link>
 
-            <Link
-              href="/create-store"
-              onClick={() => setIsMobileMenuOpen(false)}
-              className="block p-3 rounded-2xl text-xs font-bold bg-brand-50 dark:bg-brand-950 text-brand-600"
-            >
-              🚀 معالج إنشاء متجر جديد
-            </Link>
-
-            {/* Smart Role Mobile Links */}
-
-
-            {(currentUser?.role === 'STORE_OWNER' || currentUser?.role === 'STORE_STAFF') && (
+            {!currentUser && (
               <Link
-                href={currentUser.storeSlug ? `/merchant/${currentUser.storeSlug}` : '/create-store'}
+                href="/login"
                 onClick={() => setIsMobileMenuOpen(false)}
-                className="block p-3 rounded-2xl text-xs font-bold bg-brand-50 text-brand-600"
+                className="block px-3.5 py-2.5 rounded-xl text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60"
               >
-                🏪 لوحة تحكم متجري
+                تسجيل الدخول
               </Link>
             )}
 
-            {/* Profile Menu Item (Only if logged in) */}
+            {(currentUser?.role === 'STORE_OWNER' || currentUser?.role === 'STORE_STAFF') && (
+              <Link
+                href={currentUser.storeSlug ? `/merchant/${currentUser.storeSlug}` : primaryCreateHref}
+                onClick={() => setIsMobileMenuOpen(false)}
+                className="block px-3.5 py-2.5 rounded-xl text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60"
+              >
+                لوحة تحكم متجري
+              </Link>
+            )}
+
             {currentUser && (
               <Link
                 href="/profile"
                 onClick={() => setIsMobileMenuOpen(false)}
-                className="block p-3 rounded-2xl text-xs font-bold hover:bg-brand-50"
+                className="block px-3.5 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
               >
-                👤 حسابي وإعداداتي
+                حسابي وإعداداتي
               </Link>
             )}
-
           </div>
         )}
-
       </div>
     </header>
   );

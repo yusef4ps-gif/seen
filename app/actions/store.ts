@@ -9,6 +9,11 @@ import { INITIAL_PLANS } from '@/lib/initial-data';
 import { StoreFeaturePermissions, SubscriptionPlan } from '@/lib/types';
 import { isStoreFeatureAllowed, parseJsonObject } from '@/lib/store-permissions';
 import {
+  PLATFORM_OFFERING_MODE_KEY,
+  normalizePlatformOfferingMode,
+  validateRequestedStoreCreationType,
+} from '@/lib/platform-mode';
+import {
   getCachedStore,
   setCachedStore,
   invalidateCachedStore,
@@ -148,6 +153,20 @@ export async function createStoreAction(data: any) {
 
     if (!data.password || data.password.trim().length < 4) {
       return { success: false, error: 'كلمة المرور يجب أن لا تقل عن 4 خانات لحماية المتجر.' };
+    }
+
+    // Enforce Super Admin's platform offering mode (both | service_only | store_only)
+    const offeringSetting = await prisma.siteContent.findUnique({
+      where: { key: PLATFORM_OFFERING_MODE_KEY },
+      select: { value: true },
+    });
+    const currentOfferingMode = normalizePlatformOfferingMode(offeringSetting?.value);
+    const typeValidation = validateRequestedStoreCreationType(
+      currentOfferingMode,
+      data?.themeConfig?.storeType
+    );
+    if (!typeValidation.allowed) {
+      return { success: false, error: typeValidation.error };
     }
 
     const cleanEmail = data.email.trim().toLowerCase();

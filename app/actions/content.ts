@@ -76,6 +76,8 @@ export async function updateSiteContentAction(
     }
 
     revalidatePath('/');
+    revalidatePath('/create-store');
+    revalidatePath('/seenayhq7x');
     return { success: true };
   } catch (error: any) {
     console.error('Error updating site content:', error);
