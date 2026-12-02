@@ -52,10 +52,15 @@ test('API security: unauthenticated requests to protected endpoints are rejected
 });
 
 test('API security: public store endpoint does not expose apiKeys or orders', async () => {
-  const res = await fetch(`${BASE_URL}/api/stores/abbasalaghber`);
+  const sampleStore = await prisma.store.findFirst({
+    where: { planStatus: { in: ['active', 'trial'] } },
+    select: { slug: true },
+  });
+  assert.ok(sampleStore, 'Expected at least one active or trial store in DB');
+  const res = await fetch(`${BASE_URL}/api/stores/${sampleStore.slug}`);
   assert.equal(res.status, 200);
   const data = await res.json();
-  assert.equal(data.slug, 'abbasalaghber');
+  assert.equal(data.slug, sampleStore.slug);
   assert.equal('apiKeys' in data, false);
   assert.equal('orders' in data, false);
 });
@@ -150,5 +155,11 @@ test('Auth & Public routes: /favicon.ico returns 200, /api/logout supports POST,
   for (const path of ['/', '/login', '/seenlogin5xa', '/seenaylogin7x', '/create-store', '/store/abbasalaghber']) {
     const pageRes = await fetch(`${BASE_URL}${path}`);
     assert.equal(pageRes.status, 200, `Expected 200 on ${path}, got ${pageRes.status}`);
+    if (path.startsWith('/store/')) {
+      assert.equal(pageRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+      assert.ok((pageRes.headers.get('content-security-policy') || '').includes("frame-ancestors 'self'"));
+    } else {
+      assert.equal(pageRes.headers.get('x-frame-options'), 'DENY');
+    }
   }
 });

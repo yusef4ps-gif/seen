@@ -12,7 +12,9 @@ import {
   resolveStoreCreationType,
   resolveEffectiveLandingChoice,
   validateRequestedStoreCreationType,
+  normalizeShowcaseSlug,
 } from '../lib/platform-mode';
+import { partitionOrphanedStoreOwners } from '../lib/account-cleanup';
 import { getSubscriptionExpiryInfo } from '../lib/store-helpers';
 import {
   isStoreOfferCurrentlyActive,
@@ -598,4 +600,28 @@ test('platform-mode: normalizes and enforces both, service_only, and store_only 
   assert.equal(resolveEffectiveLandingChoice('store_only', 'service'), 'store');
   assert.equal(validateRequestedStoreCreationType('store_only', 'SERVICE').allowed, false);
   assert.equal(validateRequestedStoreCreationType('store_only', 'PHYSICAL').allowed, true);
+
+  assert.equal(normalizeShowcaseSlug('  My-Store_123/../../x  '), 'my-store123x');
+  assert.equal(normalizeShowcaseSlug('abbasalaghber'), 'abbasalaghber');
+  assert.equal(normalizeShowcaseSlug(null), '');
+});
+
+test('account-cleanup: identifies orphaned STORE_OWNER accounts while protecting active owners and admins', () => {
+  const onlyOrphan = partitionOrphanedStoreOwners([
+    { id: 'u1', role: 'STORE_OWNER', stores: [] },
+  ]);
+  assert.equal(onlyOrphan.hasActiveConflict, false);
+  assert.deepEqual(onlyOrphan.orphanUserIds, ['u1']);
+
+  const activeOwner = partitionOrphanedStoreOwners([
+    { id: 'u2', role: 'STORE_OWNER', stores: [{ id: 's1' }] },
+  ]);
+  assert.equal(activeOwner.hasActiveConflict, true);
+  assert.deepEqual(activeOwner.orphanUserIds, []);
+
+  const superAdmin = partitionOrphanedStoreOwners([
+    { id: 'u3', role: 'SUPER_ADMIN', stores: [] },
+  ]);
+  assert.equal(superAdmin.hasActiveConflict, true);
+  assert.deepEqual(superAdmin.orphanUserIds, []);
 });

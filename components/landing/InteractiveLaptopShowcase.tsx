@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -39,12 +39,18 @@ import {
   Wallet,
   Watch,
 } from 'lucide-react';
-import { LandingPreviewFocus, PlatformOfferingMode } from '@/lib/platform-mode';
+import {
+  LandingPreviewFocus,
+  PinnedShowcaseProfile,
+  PlatformOfferingMode,
+} from '@/lib/platform-mode';
 
 interface InteractiveLaptopShowcaseProps {
   activeFocus: LandingPreviewFocus;
   platformMode: PlatformOfferingMode;
   onSelectFocus: (focus: LandingPreviewFocus) => void;
+  pinnedStore?: PinnedShowcaseProfile | null;
+  pinnedService?: PinnedShowcaseProfile | null;
 }
 
 type PreviewCurrency = 'SAR' | 'YER' | 'USD';
@@ -110,9 +116,18 @@ export default function InteractiveLaptopShowcase({
   activeFocus,
   platformMode,
   onSelectFocus,
+  pinnedStore = null,
+  pinnedService = null,
 }: InteractiveLaptopShowcaseProps) {
   // Sub-perspective inside laptop: customer-facing view vs merchant control dashboard
   const [perspective, setPerspective] = useState<'client' | 'merchant'>('client');
+  const activePinned = activeFocus === 'store' ? pinnedStore : pinnedService;
+  const showLiveEmbed = perspective === 'client' && Boolean(activePinned?.slug);
+  const [isIframeLoaded, setIsIframeLoaded] = useState(false);
+
+  useEffect(() => {
+    setIsIframeLoaded(false);
+  }, [activeFocus, perspective, activePinned?.slug]);
 
   // --- Storefront interactive state ---
   const [storeCurrency, setStoreCurrency] = useState<PreviewCurrency>('SAR');
@@ -295,29 +310,85 @@ export default function InteractiveLaptopShowcase({
               >
                 <Lock className="w-3 h-3 text-teal-600 shrink-0" />
                 <span>
-                  {activeFocus === 'service'
+                  {activePinned?.slug
                     ? perspective === 'client'
-                      ? 'seens.net/store/ahmed-consultant'
-                      : 'seens.net/merchant/ahmed-consultant'
-                    : perspective === 'client'
-                      ? 'seens.net/store/modern-shop'
-                      : 'seens.net/merchant/modern-shop'}
+                      ? `seens.net/store/${activePinned.slug}`
+                      : `seens.net/merchant/${activePinned.slug} (محاكاة)`
+                    : activeFocus === 'service'
+                      ? perspective === 'client'
+                        ? 'seens.net/store/ahmed-consultant'
+                        : 'seens.net/merchant/ahmed-consultant'
+                      : perspective === 'client'
+                        ? 'seens.net/store/modern-shop'
+                        : 'seens.net/merchant/modern-shop'}
                 </span>
               </div>
 
-              <Link
-                href={activeFocus === 'service' ? '/create-store?type=service' : '/create-store?type=store'}
-                className="hidden sm:inline-flex items-center gap-1 px-3 py-1 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold transition-colors shrink-0"
-              >
-                <span>{activeFocus === 'service' ? 'أنشئ مثلها' : 'أنشئ متجرك'}</span>
-                <ArrowLeft className="w-3 h-3" />
-              </Link>
+              <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+                {activePinned?.slug && perspective === 'client' && (
+                  <Link
+                    href={`/store/${activePinned.slug}`}
+                    target="_blank"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white dark:bg-slateDark-900 border border-slate-300 dark:border-slate-700 hover:border-teal-500 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition-colors"
+                  >
+                    <span>فتح</span>
+                    <ExternalLink className="w-3 h-3 text-teal-600" />
+                  </Link>
+                )}
+                <Link
+                  href={activeFocus === 'service' ? '/create-store?type=service' : '/create-store?type=store'}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold transition-colors shrink-0"
+                >
+                  <span>{activeFocus === 'service' ? 'أنشئ مثلها' : 'أنشئ متجرك'}</span>
+                  <ArrowLeft className="w-3 h-3" />
+                </Link>
+              </div>
             </div>
 
             {/* =============================================================== */}
-            {/* SCREEN 1: E-COMMERCE STORE -> CLIENT STOREFRONT VIEW            */}
+            {/* LIVE PINNED STOREFRONT / SERVICE PROFILE IFRAME VIEW            */}
             {/* =============================================================== */}
-            {activeFocus === 'store' && perspective === 'client' && (
+            {showLiveEmbed && activePinned && (
+              <div className="flex-1 flex flex-col bg-white dark:bg-[#081520] relative">
+                <div className="bg-[#eaf6f4] dark:bg-teal-950/60 border-b border-teal-200/80 dark:border-teal-800/50 px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-bold text-teal-800 dark:text-teal-200 flex items-center gap-1.5 truncate">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                    <span>معاينة حية ومباشرة من: {activePinned.name}</span>
+                  </span>
+                  <Link
+                    href={`/store/${activePinned.slug}`}
+                    target="_blank"
+                    className="text-[10px] font-black text-teal-700 dark:text-teal-300 hover:underline shrink-0 flex items-center gap-1"
+                  >
+                    <span>عرض بملء الشاشة</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </Link>
+                </div>
+
+                <div className="relative flex-1 min-h-[540px] sm:min-h-[580px]">
+                  {!isIframeLoaded && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-50 dark:bg-[#081520] gap-2.5 z-10 pointer-events-none">
+                      <Sparkles className="w-6 h-6 text-teal-600 animate-spin" />
+                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                        جاري تحميل الصفحة الحية لـ {activePinned.name}...
+                      </span>
+                    </div>
+                  )}
+                  <iframe
+                    key={activePinned.slug}
+                    src={`/store/${activePinned.slug}?embed=1`}
+                    title={activePinned.name}
+                    onLoad={() => setIsIframeLoaded(true)}
+                    className="w-full h-[540px] sm:h-[580px] border-0 bg-white dark:bg-[#081520]"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* =============================================================== */}
+            {/* SCREEN 1: E-COMMERCE STORE -> FALLBACK CLIENT STOREFRONT VIEW   */}
+            {/* =============================================================== */}
+            {!showLiveEmbed && activeFocus === 'store' && perspective === 'client' && (
               <div className="flex-1 flex flex-col bg-slate-50 dark:bg-[#081520] text-right relative">
                 {/* Offers Strip */}
                 <div className="bg-[#0b2a34] text-white text-[10px] sm:text-xs font-bold py-1.5 px-3 sm:px-4 flex items-center justify-between gap-2">
@@ -549,8 +620,10 @@ export default function InteractiveLaptopShowcase({
                 <aside className="w-40 sm:w-52 bg-[#0b2a34] text-slate-200 p-3 space-y-1.5 shrink-0 flex flex-col justify-between">
                   <div className="space-y-1">
                     <div className="px-2.5 py-2 mb-2 border-b border-white/10">
-                      <div className="text-xs font-black text-white">لوحة تحكم المتجر</div>
-                      <div className="text-[10px] text-teal-300">حساب التاجر • مفعل</div>
+                      <div className="text-xs font-black text-white truncate">
+                        {pinnedStore?.name || 'لوحة تحكم المتجر'}
+                      </div>
+                      <div className="text-[10px] text-teal-300">محاكاة تفاعلية آمنة للتاجر</div>
                     </div>
                     {[
                       { id: 'overview', label: 'نظرة عامة والتقارير', icon: LayoutDashboard },
@@ -598,18 +671,35 @@ export default function InteractiveLaptopShowcase({
                     </div>
                     <div className="p-3.5 rounded-2xl bg-white dark:bg-[#0d1f2d] border border-slate-200 dark:border-slate-800 col-span-2 sm:col-span-1">
                       <div className="text-[10px] text-slate-500 font-bold">المنتجات المعروضة</div>
-                      <div className="text-base sm:text-lg font-black text-slate-900 dark:text-white mt-0.5">{DEMO_PRODUCTS.length} منتجات</div>
-                      <div className="text-[10px] text-teal-600 font-bold mt-0.5">متصلة بالمخزون لحظياً</div>
+                      <div className="text-base sm:text-lg font-black text-slate-900 dark:text-white mt-0.5">
+                        {(pinnedStore?.sampleItems?.length || DEMO_PRODUCTS.length)} منتجات
+                      </div>
+                      <div className="text-[10px] text-teal-600 font-bold mt-0.5">محاكاة العرض والإدارة</div>
                     </div>
                   </div>
 
                   {merchantStoreNav === 'products' ? (
                     <div className="rounded-2xl bg-white dark:bg-[#0d1f2d] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
-                      <div className="text-xs font-black text-slate-900 dark:text-white">المخزون والمنتجات الحالية</div>
-                      {DEMO_PRODUCTS.map(p => (
+                      <div className="text-xs font-black text-slate-900 dark:text-white">
+                        {pinnedStore?.sampleItems?.length
+                          ? `منتجات متجر ${pinnedStore.name} (عرض محاكاة)`
+                          : 'المخزون والمنتجات الحالية'}
+                      </div>
+                      {(pinnedStore?.sampleItems?.length
+                        ? pinnedStore.sampleItems.map((p) => ({
+                            id: p.id,
+                            name: p.name,
+                            priceLabel: `${p.price} ${pinnedStore.baseCurrency === 'USD' ? '$' : pinnedStore.baseCurrency === 'YER_ADEN' || pinnedStore.baseCurrency === 'YER_SANAA' ? 'ر.ي' : 'ر.س'}`,
+                          }))
+                        : DEMO_PRODUCTS.map((p) => ({
+                            id: p.id,
+                            name: p.name,
+                            priceLabel: formatDemoPrice(p.priceSAR),
+                          }))
+                      ).map((p) => (
                         <div key={p.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slateDark-950 text-xs">
                           <span className="font-bold text-slate-800 dark:text-slate-100">{p.name}</span>
-                          <span className="font-black text-teal-600">{formatDemoPrice(p.priceSAR)}</span>
+                          <span className="font-black text-teal-600">{p.priceLabel}</span>
                         </div>
                       ))}
                     </div>
@@ -664,9 +754,9 @@ export default function InteractiveLaptopShowcase({
             )}
 
             {/* =============================================================== */}
-            {/* SCREEN 3: PROFESSIONAL PAGE -> CLIENT / VISITOR EXPERIENCE      */}
+            {/* SCREEN 3: PROFESSIONAL PAGE -> FALLBACK CLIENT / VISITOR VIEW   */}
             {/* =============================================================== */}
-            {activeFocus === 'service' && perspective === 'client' && (
+            {!showLiveEmbed && activeFocus === 'service' && perspective === 'client' && (
               <div className="flex-1 flex flex-col bg-slate-50 dark:bg-[#081520] text-right">
                 {/* Live Notice Bar */}
                 {offersStripActive && (
@@ -900,8 +990,10 @@ export default function InteractiveLaptopShowcase({
                 <aside className="w-40 sm:w-52 bg-[#0b2a34] text-slate-200 p-3 space-y-1.5 shrink-0 flex flex-col justify-between">
                   <div className="space-y-1">
                     <div className="px-2.5 py-2 mb-2 border-b border-white/10">
-                      <div className="text-xs font-black text-white">أحمد محمد</div>
-                      <div className="text-[10px] text-teal-300">حساب مقدم خدمة • مفعل</div>
+                      <div className="text-xs font-black text-white truncate">
+                        {pinnedService?.name || 'أحمد محمد'}
+                      </div>
+                      <div className="text-[10px] text-teal-300">محاكاة تفاعلية آمنة لمقدم الخدمة</div>
                     </div>
                     {[
                       { id: 'overview', label: 'نظرة عامة والتحليلات', icon: LayoutDashboard },

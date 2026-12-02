@@ -22,7 +22,7 @@ import { logActivityAction } from '@/app/actions/activity';
 import { authEngine } from '@/lib/auth-engine';
 import toast from 'react-hot-toast';
 
-const SESSIONS_PRESETS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 24, 30];
+const SESSIONS_PRESETS = Array.from({ length: 30 }, (_, idx) => idx + 1);
 
 export default function MerchantProductsPage() {
   const params = useParams();

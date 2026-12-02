@@ -22,15 +22,21 @@ import { isAiAllowedForStore } from '@/lib/ai-access';
 import { defaultComparisonData, ComparisonCategory } from '@/lib/data/comparison';
 import { formatCurrency } from '@/lib/currency-engine';
 import BrandLogo from '@/components/BrandLogo';
+import ImageUploader from '@/components/ImageUploader';
 import { getUserAction, updateUserAction } from '@/app/actions/user';
 import { getAdminSiteContentAction, updateSiteContentAction } from '@/app/actions/content';
 import { checkAuthStatusAction } from '@/app/actions/auth';
 import { getSubscriptionExpiryInfo } from '@/lib/store-helpers';
 import {
+  LANDING_HERO_LAPTOP_IMAGE_KEY,
+  LANDING_HERO_PHONE_IMAGE_KEY,
+  PINNED_SHOWCASE_SERVICE_SLUG_KEY,
+  PINNED_SHOWCASE_STORE_SLUG_KEY,
   PLATFORM_OFFERING_MODE_KEY,
   PLATFORM_OFFERING_OPTIONS,
   PlatformOfferingMode,
   normalizePlatformOfferingMode,
+  normalizeShowcaseSlug,
 } from '@/lib/platform-mode';
 
 const CSSDonutChart = ({ data }: { data: { label: string, value: number, color: string }[] }) => {
@@ -823,9 +829,23 @@ export default function SuperAdminPage() {
 
         {activeTab === 'platform_mode' && (() => {
           const selectedMode = normalizePlatformOfferingMode(siteTexts[PLATFORM_OFFERING_MODE_KEY]);
+          const pinnedStoreSlug = normalizeShowcaseSlug(siteTexts[PINNED_SHOWCASE_STORE_SLUG_KEY]);
+          const pinnedServiceSlug = normalizeShowcaseSlug(siteTexts[PINNED_SHOWCASE_SERVICE_SLUG_KEY]);
+          const heroLaptopImage = siteTexts[LANDING_HERO_LAPTOP_IMAGE_KEY] || '';
+          const heroPhoneImage = siteTexts[LANDING_HERO_PHONE_IMAGE_KEY] || '';
+
+          const activePhysicalStores = stores.filter((s) => {
+            const parsedType = parseJsonObject(s.themeConfig)?.storeType;
+            return s.planStatus !== 'suspended' && parsedType !== 'SERVICE';
+          });
+          const activeServiceStores = stores.filter((s) => {
+            const parsedType = parseJsonObject(s.themeConfig)?.storeType;
+            return s.planStatus !== 'suspended' && parsedType === 'SERVICE';
+          });
+
           const hasPendingChange = selectedMode !== savedPlatformMode;
 
-          const handleSavePlatformMode = async (modeToSave: PlatformOfferingMode) => {
+          const handleSavePlatformDisplaySettings = async (modeToSave: PlatformOfferingMode) => {
             setIsSavingPlatformMode(true);
             try {
               const res = await updateSiteContentAction([
@@ -835,11 +855,35 @@ export default function SuperAdminPage() {
                   group: 'platform_display',
                   label: 'وضع العرض الرئيسي للعملاء (صفحة مهنية / متجر / الاثنين معاً)',
                 },
+                {
+                  key: PINNED_SHOWCASE_STORE_SLUG_KEY,
+                  value: pinnedStoreSlug,
+                  group: 'platform_display',
+                  label: 'رابط المتجر الإلكتروني الرسمي المثبت للمعاينة',
+                },
+                {
+                  key: PINNED_SHOWCASE_SERVICE_SLUG_KEY,
+                  value: pinnedServiceSlug,
+                  group: 'platform_display',
+                  label: 'رابط الصفحة المهنية الرسمية المثبتة للمعاينة',
+                },
+                {
+                  key: LANDING_HERO_LAPTOP_IMAGE_KEY,
+                  value: heroLaptopImage,
+                  group: 'platform_display',
+                  label: 'صورة شاشة اللابتوب بأول الصفحة الرئيسية',
+                },
+                {
+                  key: LANDING_HERO_PHONE_IMAGE_KEY,
+                  value: heroPhoneImage,
+                  group: 'platform_display',
+                  label: 'صورة شاشة الجوال بأول الصفحة الرئيسية',
+                },
               ]);
               if (res.success) {
                 setSavedPlatformMode(modeToSave);
                 setSiteTexts(prev => ({ ...prev, [PLATFORM_OFFERING_MODE_KEY]: modeToSave }));
-                toast.success('تم تحديث وضع العرض للعملاء في المنصة بنجاح');
+                toast.success('تم حفظ إعدادات العرض والنماذج المثبتة وصور الواجهة بنجاح');
               } else {
                 toast.error(res.error || 'تعذر حفظ إعداد العرض');
               }
@@ -854,10 +898,10 @@ export default function SuperAdminPage() {
                 <div>
                   <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
                     <LayoutGrid className="w-6 h-6 text-teal-600" />
-                    <span>توجيه المنصة وخيارات التسجيل للعملاء</span>
+                    <span>توجيه المنصة وخيارات العرض والنماذج المثبتة</span>
                   </h1>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    اختر ما يظهر لعملائك في الشاشة الرئيسية واللابتوب التفاعلي ومعالج التسجيل
+                    اختر وضع المنصة، ثبّت متجرك وصفحتك المهنية الحقيقية للمعاينة داخل اللابتوب، وارفع صور اللابتوب والجوال في الواجهة الرئيسية
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -880,15 +924,15 @@ export default function SuperAdminPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleSavePlatformMode(selectedMode)}
+                  onClick={() => handleSavePlatformDisplaySettings(selectedMode)}
                   disabled={isSavingPlatformMode}
                   className="px-6 py-3 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-black text-xs sm:text-sm shadow-lg shadow-teal-600/20 active:scale-95 transition-all disabled:opacity-50 shrink-0"
                 >
                   {isSavingPlatformMode
                     ? 'جاري الحفظ والتطبيق...'
                     : hasPendingChange
-                      ? 'حفظ وتطبيق الوضع الجديد على المنصة ✓'
-                      : 'حفظ الإعداد الحالي'}
+                      ? 'حفظ وتطبيق جميع الإعدادات ✓'
+                      : 'حفظ جميع إعدادات العرض ✓'}
                 </button>
               </div>
 
@@ -972,19 +1016,211 @@ export default function SuperAdminPage() {
                 })}
               </div>
 
-              {/* Impact Note + Quick Save */}
+              {/* Section B: Pinned Live Showcase Store & Service Profile */}
+              <div className="rounded-3xl bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slateDark-800 p-6 space-y-5 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slateDark-800 pb-4">
+                  <div>
+                    <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                      <StoreIcon className="w-5 h-5 text-teal-600" />
+                      <span>تثبيت النماذج الحية في اللابتوب التفاعلي</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      اختر متجرك وصفحتك المهنية الحقيقية ليتم عرضهما مباشرة للزوار داخل اللابتوب (بينما يظل تبويب «لوحة تحكم التاجر» محاكاة آمنة باسم ومنتجات متجرك دون كشف أو تعديل بياناتك)
+                    </p>
+                  </div>
+                  <Link
+                    href="/create-store"
+                    target="_blank"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 text-xs font-bold hover:bg-teal-100 transition-colors shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>إنشاء نموذج جديد</span>
+                  </Link>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {/* Pinned Store Select */}
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slateDark-950 border border-slate-200 dark:border-slateDark-800 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <ShoppingBag className="w-4 h-4 text-teal-600" />
+                        <span>المتجر الإلكتروني الرسمي المثبّت</span>
+                      </label>
+                      {pinnedStoreSlug && (
+                        <Link
+                          href={`/store/${pinnedStoreSlug}`}
+                          target="_blank"
+                          className="text-[11px] font-bold text-teal-600 hover:underline flex items-center gap-1"
+                        >
+                          <span>فتح الصفحة</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </Link>
+                      )}
+                    </div>
+                    <select
+                      aria-label="المتجر الإلكتروني الرسمي المثبّت"
+                      value={pinnedStoreSlug}
+                      onChange={(e) =>
+                        setSiteTexts(prev => ({
+                          ...prev,
+                          [PINNED_SHOWCASE_STORE_SLUG_KEY]: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3.5 py-2.5 text-xs font-bold rounded-xl bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slateDark-700 text-slate-900 dark:text-white outline-none focus:border-teal-500"
+                    >
+                      <option value="">العرض التجريبي الافتراضي (بدون ربط متجر محدد)</option>
+                      {activePhysicalStores.map((s) => (
+                        <option key={s.id} value={s.slug}>
+                          {s.name} — (/store/{s.slug})
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      {activePhysicalStores.length === 0
+                        ? 'لا توجد متاجر إلكترونية نشطة حالياً — أنشئ متجراً رسمياً من «إنشاء نموذج جديد» ثم اختره هنا.'
+                        : 'عند اختيار متجر هنا، يرى الزائر داخل اللابتوب صفحة متجرك الحقيقية بكامل منتجاتها وأسعارها.'}
+                    </p>
+                  </div>
+
+                  {/* Pinned Service Profile Select */}
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slateDark-950 border border-slate-200 dark:border-slateDark-800 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <Briefcase className="w-4 h-4 text-teal-600" />
+                        <span>الصفحة المهنية الرسمية المثبّتة</span>
+                      </label>
+                      {pinnedServiceSlug && (
+                        <Link
+                          href={`/store/${pinnedServiceSlug}`}
+                          target="_blank"
+                          className="text-[11px] font-bold text-teal-600 hover:underline flex items-center gap-1"
+                        >
+                          <span>فتح الصفحة</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </Link>
+                      )}
+                    </div>
+                    <select
+                      aria-label="الصفحة المهنية الرسمية المثبّتة"
+                      value={pinnedServiceSlug}
+                      onChange={(e) =>
+                        setSiteTexts(prev => ({
+                          ...prev,
+                          [PINNED_SHOWCASE_SERVICE_SLUG_KEY]: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3.5 py-2.5 text-xs font-bold rounded-xl bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slateDark-700 text-slate-900 dark:text-white outline-none focus:border-teal-500"
+                    >
+                      <option value="">العرض التجريبي الافتراضي (بدون ربط صفحة مهنية محددة)</option>
+                      {activeServiceStores.map((s) => (
+                        <option key={s.id} value={s.slug}>
+                          {s.name} — (/store/{s.slug})
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      {activeServiceStores.length === 0
+                        ? 'لا توجد صفحات مهنية نشطة حالياً — أنشئ بروفايل خدمات مهنية أولاً ثم ثبّته هنا.'
+                        : 'عند اختيار صفحة مهنية هنا، يرى الزائر داخل اللابتوب بروفايلك المهني الحقيقي أمام عملائك.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section C: Custom Hero Device Images (Laptop + Overlapping Phone) */}
+              <div className="rounded-3xl bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slateDark-800 p-6 space-y-5 shadow-sm">
+                <div className="border-b border-slate-100 dark:border-slateDark-800 pb-4">
+                  <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                    <Sparkles className="w-5 h-5 text-teal-600" />
+                    <span>صور العرض بأول الصفحة الرئيسية (اللابتوب والجوال)</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    ارفع صوراً خاصة بك لتظهر داخل اللابتوب الصغير والجوال المتداخل في مقدمة الصفحة الرئيسية (بدل شعار السماعة والبطاقة الافتراضية)
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="space-y-2">
+                    <ImageUploader
+                      value={heroLaptopImage}
+                      onChange={(url) =>
+                        setSiteTexts(prev => ({
+                          ...prev,
+                          [LANDING_HERO_LAPTOP_IMAGE_KEY]: url,
+                        }))
+                      }
+                      label="صورة شاشة اللابتوب بأول الصفحة (بدل السماعة)"
+                      successSubtitle="ستظهر هذه الصورة مباشرة داخل اللابتوب الصغير بأول الصفحة"
+                    />
+                    {heroLaptopImage && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSiteTexts(prev => ({
+                            ...prev,
+                            [LANDING_HERO_LAPTOP_IMAGE_KEY]: '',
+                          }))
+                        }
+                        className="text-xs font-bold text-rose-500 hover:underline"
+                      >
+                        ✕ إزالة صورة اللابتوب والعودة للشكل الافتراضي
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <ImageUploader
+                      value={heroPhoneImage}
+                      onChange={(url) =>
+                        setSiteTexts(prev => ({
+                          ...prev,
+                          [LANDING_HERO_PHONE_IMAGE_KEY]: url,
+                        }))
+                      }
+                      label="صورة شاشة الجوال المتداخلة بأول الصفحة"
+                      successSubtitle="ستظهر هذه الصورة مباشرة داخل الجوال بأول الصفحة"
+                    />
+                    {heroPhoneImage && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSiteTexts(prev => ({
+                            ...prev,
+                            [LANDING_HERO_PHONE_IMAGE_KEY]: '',
+                          }))
+                        }
+                        className="text-xs font-bold text-rose-500 hover:underline"
+                      >
+                        ✕ إزالة صورة الجوال والعودة للشكل الافتراضي
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Impact Note + Bottom Save */}
               <div className="rounded-2xl bg-slate-100/80 dark:bg-slateDark-900 border border-slate-200 dark:border-slateDark-800 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
                 <div className="text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
-                  <strong>ملاحظة:</strong> عند التبديل إلى <span className="text-teal-600 dark:text-teal-400 font-bold">إنشاء الصفحة المهنية فقط</span> أو <span className="text-teal-600 dark:text-teal-400 font-bold">إنشاء المتجر الإلكتروني فقط</span>، يتم تحديث الصفحة الرئيسية، اللابتوب التفاعلي، الشريط العلوي، ومعالج الإنشاء <code className="px-1.5 py-0.5 rounded bg-white dark:bg-slateDark-950 font-mono text-[11px]" dir="ltr">/create-store</code> تلقائياً وفوراً دون السماح بإنشاء النوع المخفي.
+                  <strong>تذكير:</strong> اضغط على <strong>حفظ جميع إعدادات العرض</strong> بعد تعديل الوضع أو تثبيت الصفحات أو رفع الصور ليتم تطبيقها فوراً على الصفحة الرئيسية.
                 </div>
-                <Link
-                  href="/"
-                  target="_blank"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white dark:bg-slateDark-800 border border-slate-200 dark:border-slateDark-700 font-bold text-slate-700 dark:text-slate-200 hover:border-teal-500 transition-colors shrink-0"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-teal-600" />
-                  <span>معاينة الصفحة الرئيسية</span>
-                </Link>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleSavePlatformDisplaySettings(selectedMode)}
+                    disabled={isSavingPlatformMode}
+                    className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-xs shadow-md transition-all disabled:opacity-50"
+                  >
+                    {isSavingPlatformMode ? 'جاري الحفظ...' : 'حفظ التغييرات الآن ✓'}
+                  </button>
+                  <Link
+                    href="/"
+                    target="_blank"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white dark:bg-slateDark-800 border border-slate-200 dark:border-slateDark-700 font-bold text-slate-700 dark:text-slate-200 hover:border-teal-500 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-teal-600" />
+                    <span>معاينة الموقع</span>
+                  </Link>
+                </div>
               </div>
             </div>
           );

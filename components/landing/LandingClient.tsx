@@ -46,8 +46,11 @@ import InteractiveLaptopShowcase from '@/components/landing/InteractiveLaptopSho
 import { AVAILABLE_FEATURES, SubscriptionPlan } from '@/lib/types';
 import { ComparisonCategory, defaultComparisonData } from '@/lib/data/comparison';
 import {
+  LANDING_HERO_LAPTOP_IMAGE_KEY,
+  LANDING_HERO_PHONE_IMAGE_KEY,
   LandingPreviewFocus,
   PLATFORM_OFFERING_MODE_KEY,
+  PinnedShowcaseProfile,
   PlatformOfferingMode,
   isServiceCreationAllowed,
   isStoreCreationAllowed,
@@ -58,14 +61,20 @@ import {
 interface LandingClientProps {
   initialContent: Record<string, string>;
   initialPlans: SubscriptionPlan[];
+  pinnedStore?: PinnedShowcaseProfile | null;
+  pinnedService?: PinnedShowcaseProfile | null;
 }
 
 export default function LandingClient({
   initialContent,
   initialPlans,
+  pinnedStore = null,
+  pinnedService = null,
 }: LandingClientProps) {
   const content = initialContent || {};
   const plans = initialPlans || [];
+  const heroLaptopImage = (content[LANDING_HERO_LAPTOP_IMAGE_KEY] || '').trim();
+  const heroPhoneImage = (content[LANDING_HERO_PHONE_IMAGE_KEY] || '').trim();
 
   const platformMode: PlatformOfferingMode = normalizePlatformOfferingMode(
     content[PLATFORM_OFFERING_MODE_KEY]
@@ -281,7 +290,15 @@ export default function LandingClient({
                     </div>
 
                     {/* Hero Display Content inside Hero Laptop */}
-                    {storeAllowed ? (
+                    {heroLaptopImage ? (
+                      <div className="bg-slate-50 dark:bg-[#081520]">
+                        <img
+                          src={heroLaptopImage}
+                          alt="معاينة المتجر الإلكتروني والمنصة"
+                          className="w-full h-56 sm:h-64 object-cover object-center"
+                        />
+                      </div>
+                    ) : storeAllowed ? (
                       <div className="p-4 sm:p-5 space-y-4">
                         <div className="rounded-2xl bg-gradient-to-l from-[#e7f5f3] to-[#f4faf9] dark:from-[#0d2a36] dark:to-[#091c26] p-4 flex items-center justify-between gap-3">
                           <div className="space-y-1.5 text-right">
@@ -359,6 +376,15 @@ export default function LandingClient({
                     }}
                     className="hidden sm:flex cursor-pointer flex-col w-44 rounded-[28px] bg-[#161e27] p-2 shadow-2xl border-2 border-slate-700 absolute -bottom-5 left-0 lg:-left-4 z-20 hover:-translate-y-1 transition-transform"
                   >
+                    {heroPhoneImage ? (
+                      <div className="rounded-[20px] bg-white dark:bg-[#0d1f2d] overflow-hidden">
+                        <img
+                          src={heroPhoneImage}
+                          alt="معاينة شاشة الجوال"
+                          className="w-full h-56 object-cover object-center"
+                        />
+                      </div>
+                    ) : (
                     <div className="rounded-[20px] bg-white dark:bg-[#0d1f2d] p-3.5 text-center space-y-2.5">
                       <div className="w-12 h-12 mx-auto rounded-full bg-gradient-to-br from-teal-500 to-[#0b2a34] text-white flex items-center justify-center shadow-md">
                         {serviceAllowed ? <User className="w-6 h-6" /> : <ShoppingBag className="w-6 h-6" />}
@@ -385,6 +411,7 @@ export default function LandingClient({
                         {serviceAllowed ? 'خدماتي' : 'أقسام المتجر'}
                       </div>
                     </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -598,6 +625,8 @@ export default function LandingClient({
               activeFocus={effectiveFocus}
               platformMode={platformMode}
               onSelectFocus={(focus) => handleSelectChoiceAndScroll(focus, false)}
+              pinnedStore={pinnedStore}
+              pinnedService={pinnedService}
             />
           </div>
         </section>

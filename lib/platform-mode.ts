@@ -8,6 +8,35 @@ export type LandingPreviewFocus = 'service' | 'store';
 export type StoreCreationModelType = 'SERVICE' | 'PHYSICAL';
 
 export const PLATFORM_OFFERING_MODE_KEY = 'platform_offering_mode';
+export const PINNED_SHOWCASE_STORE_SLUG_KEY = 'pinned_showcase_store_slug';
+export const PINNED_SHOWCASE_SERVICE_SLUG_KEY = 'pinned_showcase_service_slug';
+export const LANDING_HERO_LAPTOP_IMAGE_KEY = 'landing_hero_laptop_image';
+export const LANDING_HERO_PHONE_IMAGE_KEY = 'landing_hero_phone_image';
+
+export interface PinnedShowcaseItem {
+  id: string;
+  name: string;
+  price: number;
+  category: string;
+  productType?: string;
+}
+
+export interface PinnedShowcaseProfile {
+  slug: string;
+  name: string;
+  description: string;
+  category: string;
+  logo?: string;
+  primaryColor: string;
+  baseCurrency: string;
+  storeType: StoreCreationModelType;
+  professionalTitle?: string;
+  sampleItems: PinnedShowcaseItem[];
+}
+
+export function normalizeShowcaseSlug(raw?: string | null): string {
+  return (raw || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+}
 
 export interface PlatformOfferingOptionMeta {
   id: PlatformOfferingMode;

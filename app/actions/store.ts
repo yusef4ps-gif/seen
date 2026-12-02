@@ -14,6 +14,11 @@ import {
   validateRequestedStoreCreationType,
 } from '@/lib/platform-mode';
 import {
+  inspectUserConflictByEmail,
+  inspectUserConflictByPhone,
+  purgeOrphanedUsers,
+} from '@/lib/account-cleanup';
+import {
   getCachedStore,
   setCachedStore,
   invalidateCachedStore,
@@ -87,15 +92,8 @@ export async function checkMerchantCredentialsAction(email?: string, phone?: str
   try {
     const cleanEmail = email?.trim().toLowerCase();
     if (cleanEmail && cleanEmail.includes('@')) {
-      const userByEmail = await prisma.user.findFirst({
-        where: {
-          OR: [
-            { email: cleanEmail },
-            { email: email?.trim() }
-          ]
-        }
-      });
-      if (userByEmail) {
+      const emailConflict = await inspectUserConflictByEmail(cleanEmail);
+      if (emailConflict.hasActiveConflict) {
         return { 
           available: false, 
           field: 'email', 
@@ -103,7 +101,7 @@ export async function checkMerchantCredentialsAction(email?: string, phone?: str
         };
       }
       const storeByEmail = await prisma.store.findFirst({ 
-        where: { email: cleanEmail } 
+        where: { email: { equals: cleanEmail, mode: 'insensitive' } } 
       });
       if (storeByEmail) {
         return { 
@@ -116,10 +114,8 @@ export async function checkMerchantCredentialsAction(email?: string, phone?: str
 
     const cleanPhone = phone?.trim();
     if (cleanPhone && cleanPhone.length >= 8) {
-      const userByPhone = await prisma.user.findFirst({ 
-        where: { phone: cleanPhone } 
-      });
-      if (userByPhone) {
+      const phoneConflict = await inspectUserConflictByPhone(cleanPhone);
+      if (phoneConflict.hasActiveConflict) {
         return { 
           available: false, 
           field: 'phone', 
@@ -170,15 +166,17 @@ export async function createStoreAction(data: any) {
     }
 
     const cleanEmail = data.email.trim().toLowerCase();
-    const existingUser = await prisma.user.findUnique({ where: { email: cleanEmail } });
-    if (existingUser) {
+    const emailConflict = await inspectUserConflictByEmail(cleanEmail);
+    if (emailConflict.hasActiveConflict) {
       return { 
         success: false, 
         error: 'هذا البريد الإلكتروني مسجل مسبقاً لدى متجر آخر. يرجى استخدام بريد إلكتروني مختلف أو تسجيل الدخول إلى متجرك الحالي.' 
       };
     }
 
-    const existingStoreWithEmail = await prisma.store.findFirst({ where: { email: cleanEmail } });
+    const existingStoreWithEmail = await prisma.store.findFirst({
+      where: { email: { equals: cleanEmail, mode: 'insensitive' } },
+    });
     if (existingStoreWithEmail) {
       return { 
         success: false, 
@@ -187,13 +185,19 @@ export async function createStoreAction(data: any) {
     }
 
     const cleanPhone = data.phone.trim();
-    const existingPhone = await prisma.user.findFirst({ where: { phone: cleanPhone } });
-    if (existingPhone) {
+    const phoneConflict = await inspectUserConflictByPhone(cleanPhone);
+    if (phoneConflict.hasActiveConflict) {
       return { 
         success: false, 
         error: 'رقم الهاتف هذا مسجل مسبقاً لدى حساب تاجر آخر. يرجى استخدام رقم هاتف مختلف أو تسجيل الدخول.' 
       };
     }
+
+    // Free up email/phone held only by orphaned STORE_OWNER accounts from previously deleted stores
+    await purgeOrphanedUsers([
+      ...emailConflict.orphanUserIds,
+      ...phoneConflict.orphanUserIds,
+    ]);
 
     const hashedPassword = await bcrypt.hash(data.password.trim(), 10);
 
@@ -467,11 +471,25 @@ export async function getOrdersByStoreAction(storeId: string) {
 export async function deleteStoreAction(storeId: string) {
   try {
     await requireSuperAdmin();
+    const targetStore = await prisma.store.findUnique({
+      where: { id: storeId },
+      select: { ownerId: true, slug: true },
+    });
+
     await prisma.store.delete({
       where: { id: storeId }
     });
+
+    if (targetStore?.ownerId) {
+      await purgeOrphanedUsers([targetStore.ownerId]);
+    }
+
     storeCache.clear();
+    if (targetStore?.slug) {
+      invalidateCachedStore(targetStore.slug);
+    }
     revalidatePath('/seenayhq7x');
+    revalidatePath('/');
     return { success: true };
   } catch (error: any) {
     console.error('Error deleting store:', error);

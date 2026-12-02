@@ -10,7 +10,7 @@ import {
   Wallet, Image as ImageIcon, QrCode, ExternalLink, Flame, 
   Truck, RefreshCw, Star, Tag, Ticket, Cpu, Zap, Award, Coffee, Heart,
   Facebook, Instagram, Twitter, Youtube, Linkedin, MessageCircle, Mail, User, Settings, Lock,
-  Briefcase, CalendarCheck, Share2, Trash2, Home, Download
+  Briefcase, CalendarCheck, Share2, Trash2, Home, Download, Check
 } from 'lucide-react';
 import ShareStoreModal from '@/components/ShareStoreModal';
 import CustomServiceRequestModal from '@/components/CustomServiceRequestModal';
@@ -525,7 +525,54 @@ export default function CustomerStorefrontPage({
   const [customerOrders, setCustomerOrders] = useState<any[]>(initialCustomerOrders);
   const [isCustomerMenuOpen, setIsCustomerMenuOpen] = useState(false);
   const customerMenuRef = React.useRef<HTMLDivElement>(null);
+  const [openCatDropdown, setOpenCatDropdown] = useState<{
+    main: string;
+    subs: string[];
+    top: number;
+    right: number;
+  } | null>(null);
+  const catNavBarRef = React.useRef<HTMLDivElement>(null);
+  const catDropdownMenuRef = React.useRef<HTMLDivElement>(null);
+  const catHoverTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  const cancelCatHoverClose = () => {
+    if (catHoverTimerRef.current) {
+      clearTimeout(catHoverTimerRef.current);
+      catHoverTimerRef.current = null;
+    }
+  };
+
+  const scheduleCatHoverClose = () => {
+    cancelCatHoverClose();
+    catHoverTimerRef.current = setTimeout(() => {
+      setOpenCatDropdown(null);
+    }, 160);
+  };
+
+  const openCategoryMenuForElement = (
+    cat: { main: string; subs: string[] },
+    triggerEl: HTMLElement
+  ) => {
+    cancelCatHoverClose();
+    if (!cat.subs || cat.subs.length === 0) {
+      setOpenCatDropdown(null);
+      return;
+    }
+    const rect = triggerEl.getBoundingClientRect();
+    const menuWidth = 224;
+    const rightDist = Math.max(
+      12,
+      Math.min(window.innerWidth - rect.right, window.innerWidth - menuWidth - 12)
+    );
+    const topPos = Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 240));
+    setOpenCatDropdown({
+      main: cat.main,
+      subs: cat.subs,
+      top: topPos,
+      right: rightDist,
+    });
+  };
 
   useEffect(() => {
     if (!isCustomerMenuOpen) return;
@@ -544,6 +591,34 @@ export default function CustomerStorefrontPage({
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isCustomerMenuOpen]);
+
+  useEffect(() => {
+    if (!openCatDropdown) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      const inBar = catNavBarRef.current?.contains(target);
+      const inMenu = catDropdownMenuRef.current?.contains(target);
+      if (!inBar && !inMenu) {
+        setOpenCatDropdown(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenCatDropdown(null);
+    };
+    const handleScrollOrResize = () => {
+      setOpenCatDropdown(null);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleScrollOrResize);
+    window.addEventListener('scroll', handleScrollOrResize, { passive: true });
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleScrollOrResize);
+      window.removeEventListener('scroll', handleScrollOrResize);
+    };
+  }, [openCatDropdown]);
   const [authPromptMode, setAuthPromptMode] = useState<'login' | 'register'>('login');
   const [authPromptNote, setAuthPromptNote] = useState<string | undefined>(undefined);
   const [pendingFreeDownloadProduct, setPendingFreeDownloadProduct] = useState<Product | null>(null);
@@ -1985,152 +2060,203 @@ export default function CustomerStorefrontPage({
               };
 
               return (
-                <section key={section.id} className="max-w-7xl mx-auto px-3 sm:px-8 mt-3 sm:mt-5 sticky top-14 sm:top-20 z-30 pt-1 pb-2">
-                  <div
-                    className={`p-2 rounded-2xl sm:rounded-3xl flex items-center gap-2 overflow-x-auto no-scrollbar shadow-sm backdrop-blur-md transition-all border ${
-                      presetId === 'minimal-clean' ? 'border-2 border-black rounded-none' : ''
-                    }`}
-                    style={{
-                      backgroundColor: palette.headerBg,
-                      borderColor: presetId === 'minimal-clean' ? '#000000' : palette.border,
-                      color: palette.textMain,
-                    }}
-                  >
-                    {/* "All" Pill */}
-                    <button
-                      onClick={() => setSelectedCategory('all')}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shrink-0 transition-all ${
-                        selectedCategory === 'all' ? 'shadow-sm text-white' : 'hover:opacity-80'
+                <section key={section.id} className="max-w-7xl mx-auto px-3 sm:px-8 mt-3 sm:mt-5 sticky top-14 sm:top-20 z-40 pt-1 pb-2">
+                  <div ref={catNavBarRef} className="relative">
+                    <div
+                      onScroll={() => setOpenCatDropdown(null)}
+                      className={`p-2 rounded-2xl sm:rounded-3xl flex items-center gap-2 overflow-x-auto no-scrollbar shadow-sm backdrop-blur-md transition-all border ${
+                        presetId === 'minimal-clean' ? 'border-2 border-black rounded-none' : ''
                       }`}
                       style={{
-                        backgroundColor: selectedCategory === 'all' ? (presetId === 'minimal-clean' ? '#000' : primaryColor) : 'transparent',
-                        color: selectedCategory === 'all' ? '#ffffff' : palette.textMain,
-                        borderRadius: presetId === 'minimal-clean' ? '0px' : '14px'
+                        backgroundColor: palette.headerBg,
+                        borderColor: presetId === 'minimal-clean' ? '#000000' : palette.border,
+                        color: palette.textMain,
                       }}
                     >
-                      <span>⚡</span>
-                      <span>كافة {isServiceStore ? 'الخدمات' : 'الأقسام'}</span>
-                      <span
-                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${selectedCategory === 'all' ? 'bg-white/20 text-white' : ''}`}
-                        style={selectedCategory !== 'all' ? { backgroundColor: palette.surfaceAlt, color: palette.textMuted } : undefined}
-                      >
-                        {products.length}
-                      </span>
-                    </button>
-
-                    {/* Quick Jump: About Me (نبذة عني) */}
-                    <a
-                      href="#about-section"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        const el = document.getElementById('about-section');
-                        if (el) el.scrollIntoView({ behavior: 'smooth' });
-                      }}
-                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shrink-0 transition-all hover:opacity-80 cursor-pointer"
-                      style={{ color: palette.textMain, borderRadius: presetId === 'minimal-clean' ? '0px' : '14px' }}
-                    >
-                      <User className="w-3.5 h-3.5 opacity-70" />
-                      <span>نبذة عني</span>
-                    </a>
-
-                    {/* Service Subscriptions Quick Filter if service store */}
-                    {isServiceStore && products.some(p => p.tags?.some(t => t.startsWith('subscription:'))) && (
+                      {/* "All" Pill */}
                       <button
-                        onClick={() => setSelectedCategory('subscriptions_only')}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory('all');
+                          setOpenCatDropdown(null);
+                        }}
                         className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shrink-0 transition-all ${
-                          selectedCategory === 'subscriptions_only' ? 'shadow-sm text-white' : 'border hover:opacity-80'
+                          selectedCategory === 'all' ? 'shadow-sm text-white' : 'hover:opacity-80'
                         }`}
                         style={{
-                          backgroundColor: selectedCategory === 'subscriptions_only' ? primaryColor : 'transparent',
-                          color: selectedCategory === 'subscriptions_only' ? '#ffffff' : palette.textMain,
-                          borderColor: palette.border,
-                          borderRadius: '14px'
+                          backgroundColor: selectedCategory === 'all' ? (presetId === 'minimal-clean' ? '#000' : primaryColor) : 'transparent',
+                          color: selectedCategory === 'all' ? '#ffffff' : palette.textMain,
+                          borderRadius: presetId === 'minimal-clean' ? '0px' : '14px'
                         }}
                       >
-                        <span>🔄</span>
-                        <span>باقات واشتراكات</span>
+                        <span>⚡</span>
+                        <span>كافة {isServiceStore ? 'الخدمات' : 'الأقسام'}</span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${selectedCategory === 'all' ? 'bg-white/20 text-white' : ''}`}
+                          style={selectedCategory !== 'all' ? { backgroundColor: palette.surfaceAlt, color: palette.textMuted } : undefined}
+                        >
+                          {products.length}
+                        </span>
                       </button>
-                    )}
 
-                    {/* Category Pills (Cleanly deduplicated) */}
-                    {parsedCategories.map((cat, idx) => {
-                      const isSelected = selectedCategory === cat.main || selectedCategory.startsWith(cat.main + ' > ');
-                      const count = getCategoryCount(cat.main);
-                      return (
-                        <div key={idx} className="relative group shrink-0">
-                          <button
-                            onClick={() => setSelectedCategory(cat.main)}
-                            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shrink-0 transition-all ${
-                              isSelected ? 'shadow-sm text-white' : 'hover:opacity-80'
-                            }`}
-                            style={{
-                              backgroundColor: isSelected ? (presetId === 'minimal-clean' ? '#000' : primaryColor) : 'transparent',
-                              color: isSelected ? '#ffffff' : palette.textMain,
-                              borderRadius: presetId === 'minimal-clean' ? '0px' : '14px'
+                      {/* Service Subscriptions Quick Filter if service store */}
+                      {isServiceStore && products.some(p => p.tags?.some(t => t.startsWith('subscription:'))) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCategory('subscriptions_only');
+                            setOpenCatDropdown(null);
+                          }}
+                          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shrink-0 transition-all ${
+                            selectedCategory === 'subscriptions_only' ? 'shadow-sm text-white' : 'border hover:opacity-80'
+                          }`}
+                          style={{
+                            backgroundColor: selectedCategory === 'subscriptions_only' ? primaryColor : 'transparent',
+                            color: selectedCategory === 'subscriptions_only' ? '#ffffff' : palette.textMain,
+                            borderColor: palette.border,
+                            borderRadius: '14px'
+                          }}
+                        >
+                          <span>🔄</span>
+                          <span>باقات واشتراكات</span>
+                        </button>
+                      )}
+
+                      {/* Category Pills (Cleanly deduplicated with unclipped floating dropdown) */}
+                      {parsedCategories.map((cat, idx) => {
+                        const isSelected = selectedCategory === cat.main || selectedCategory.startsWith(cat.main + ' > ');
+                        const isDropdownOpen = openCatDropdown?.main === cat.main;
+                        const count = getCategoryCount(cat.main);
+                        return (
+                          <div
+                            key={idx}
+                            className="relative shrink-0"
+                            onMouseEnter={(e) => {
+                              if (cat.subs.length > 0) {
+                                openCategoryMenuForElement(cat, e.currentTarget);
+                              } else {
+                                cancelCatHoverClose();
+                                setOpenCatDropdown(null);
+                              }
                             }}
+                            onMouseLeave={scheduleCatHoverClose}
                           >
-                            <span>{getCategoryIcon(cat.main)}</span>
-                            <span>{cat.main}</span>
-                            {count > 0 && (
-                              <span
-                                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${isSelected ? 'bg-white/20 text-white' : ''}`}
-                                style={!isSelected ? { backgroundColor: palette.surfaceAlt, color: palette.textMuted } : undefined}
-                              >
-                                {count}
-                              </span>
-                            )}
-                            {cat.subs.length > 0 && <ChevronDown className="w-3 h-3 opacity-60" />}
-                          </button>
-
-                          {/* Dropdown for Subcategories */}
-                          {cat.subs.length > 0 && (
-                            <div
-                              className="absolute top-full right-0 mt-2 w-56 border rounded-2xl shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 overflow-hidden translate-y-2 group-hover:translate-y-0"
+                            <button
+                              type="button"
+                              aria-expanded={cat.subs.length > 0 ? isDropdownOpen : undefined}
+                              onClick={(e) => {
+                                setSelectedCategory(cat.main);
+                                if (cat.subs.length > 0) {
+                                  if (isDropdownOpen) {
+                                    setOpenCatDropdown(null);
+                                  } else {
+                                    openCategoryMenuForElement(cat, e.currentTarget);
+                                  }
+                                } else {
+                                  setOpenCatDropdown(null);
+                                }
+                              }}
+                              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shrink-0 transition-all ${
+                                isSelected ? 'shadow-sm text-white' : 'hover:opacity-80'
+                              }`}
                               style={{
-                                backgroundColor: palette.surface,
-                                borderColor: palette.border,
-                                borderRadius: presetId === 'minimal-clean' ? '0px' : '16px',
+                                backgroundColor: isSelected ? (presetId === 'minimal-clean' ? '#000' : primaryColor) : 'transparent',
+                                color: isSelected ? '#ffffff' : palette.textMain,
+                                borderRadius: presetId === 'minimal-clean' ? '0px' : '14px'
                               }}
                             >
-                              <div className="py-2">
-                                {cat.subs.map(sub => {
-                                  const fullCat = `${cat.main} > ${sub}`;
-                                  const isSubSelected = selectedCategory === fullCat;
-                                  return (
-                                    <button
-                                      key={sub}
-                                      onClick={() => setSelectedCategory(fullCat)}
-                                      className="w-full flex items-center justify-between px-4 py-2 text-xs font-bold transition-colors hover:opacity-80"
-                                      style={{
-                                        color: isSubSelected ? primaryColor : palette.textMain,
-                                        backgroundColor: isSubSelected ? `${primaryColor}15` : 'transparent',
-                                      }}
-                                    >
-                                      <span>{sub}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                              <span>{getCategoryIcon(cat.main)}</span>
+                              <span>{cat.main}</span>
+                              {count > 0 && (
+                                <span
+                                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${isSelected ? 'bg-white/20 text-white' : ''}`}
+                                  style={!isSelected ? { backgroundColor: palette.surfaceAlt, color: palette.textMuted } : undefined}
+                                >
+                                  {count}
+                                </span>
+                              )}
+                              {cat.subs.length > 0 && (
+                                <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
+                              )}
+                            </button>
+                          </div>
+                        );
+                      })}
 
-                    {/* Quick Jump: Reviews (التقييمات) */}
-                    <a
-                      href="#testimonials"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        const el = document.getElementById('testimonials');
-                        if (el) el.scrollIntoView({ behavior: 'smooth' });
-                      }}
-                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shrink-0 transition-all hover:opacity-80 cursor-pointer"
-                      style={{ color: palette.textMain, borderRadius: presetId === 'minimal-clean' ? '0px' : '14px' }}
-                    >
-                      <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                      <span>التقييمات</span>
-                    </a>
+                      {/* Quick Jump: Reviews (التقييمات) */}
+                      <a
+                        href="#testimonials"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setOpenCatDropdown(null);
+                          const el = document.getElementById('testimonials');
+                          if (el) el.scrollIntoView({ behavior: 'smooth' });
+                        }}
+                        className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold shrink-0 transition-all hover:opacity-80 cursor-pointer"
+                        style={{ color: palette.textMain, borderRadius: presetId === 'minimal-clean' ? '0px' : '14px' }}
+                      >
+                        <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                        <span>التقييمات</span>
+                      </a>
+                    </div>
+
+                    {/* Floating Unclipped Subcategory Dropdown Menu */}
+                    {openCatDropdown && (
+                      <div
+                        ref={catDropdownMenuRef}
+                        onMouseEnter={cancelCatHoverClose}
+                        onMouseLeave={scheduleCatHoverClose}
+                        className="fixed z-[80] w-56 border shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+                        style={{
+                          top: `${openCatDropdown.top}px`,
+                          right: `${openCatDropdown.right}px`,
+                          backgroundColor: palette.surface,
+                          borderColor: palette.border,
+                          borderRadius: presetId === 'minimal-clean' ? '0px' : '16px',
+                        }}
+                      >
+                        <div className="py-1.5 max-h-64 overflow-y-auto">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCategory(openCatDropdown.main);
+                              setOpenCatDropdown(null);
+                            }}
+                            className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-black border-b transition-colors hover:opacity-85 text-right"
+                            style={{
+                              borderColor: palette.border,
+                              color: selectedCategory === openCatDropdown.main ? primaryColor : palette.textMain,
+                              backgroundColor: selectedCategory === openCatDropdown.main ? `${primaryColor}12` : 'transparent',
+                            }}
+                          >
+                            <span>جميع منتجات {openCatDropdown.main}</span>
+                            {selectedCategory === openCatDropdown.main && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          </button>
+                          {openCatDropdown.subs.map((sub) => {
+                            const fullCat = `${openCatDropdown.main} > ${sub}`;
+                            const isSubSelected = selectedCategory === fullCat;
+                            return (
+                              <button
+                                key={sub}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCategory(fullCat);
+                                  setOpenCatDropdown(null);
+                                }}
+                                className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-bold transition-colors hover:opacity-85 text-right"
+                                style={{
+                                  color: isSubSelected ? primaryColor : palette.textMain,
+                                  backgroundColor: isSubSelected ? `${primaryColor}15` : 'transparent',
+                                }}
+                              >
+                                <span>{sub}</span>
+                                {isSubSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </section>
               );

@@ -12,6 +12,11 @@ import {
   verifyOtpChallengeToken,
 } from '@/lib/session';
 import { isIpBlockedCached, invalidateBlockedIpCache } from '@/lib/server-cache';
+import {
+  inspectUserConflictByEmail,
+  inspectUserConflictByPhone,
+  purgeOrphanedUsers,
+} from '@/lib/account-cleanup';
 
 const REG_OTP_COOKIE = 'seen_reg_otp';
 
@@ -259,11 +264,9 @@ export async function switchStoreAction(storeId: string) {
 export async function sendVerificationCodeAction(email: string, name: string) {
   try {
     const cleanEmail = email.trim().toLowerCase();
-    const existingUser = await prisma.user.findFirst({
-      where: { email: cleanEmail },
-    });
+    const emailConflict = await inspectUserConflictByEmail(cleanEmail);
 
-    if (existingUser) {
+    if (emailConflict.hasActiveConflict) {
       return { success: false, error: 'البريد الإلكتروني مسجل مسبقاً.' };
     }
 
@@ -317,16 +320,22 @@ export async function registerMerchantAction(data: {
       return { success: false, error: 'كود التحقق غير صحيح أو منتهي الصلاحية.' };
     }
 
-    const existingUser = await prisma.user.findFirst({
-      where: {
-        OR: [{ phone: cleanPhone }, { email: cleanEmail }],
-      },
-    });
+    const [emailConflict, phoneConflict] = await Promise.all([
+      inspectUserConflictByEmail(cleanEmail),
+      inspectUserConflictByPhone(cleanPhone),
+    ]);
 
-    if (existingUser) {
-      if (existingUser.phone === cleanPhone) return { success: false, error: 'رقم الهاتف مسجل مسبقاً.' };
-      if (existingUser.email === cleanEmail) return { success: false, error: 'البريد الإلكتروني مسجل مسبقاً.' };
+    if (phoneConflict.hasActiveConflict) {
+      return { success: false, error: 'رقم الهاتف مسجل مسبقاً.' };
     }
+    if (emailConflict.hasActiveConflict) {
+      return { success: false, error: 'البريد الإلكتروني مسجل مسبقاً.' };
+    }
+
+    await purgeOrphanedUsers([
+      ...emailConflict.orphanUserIds,
+      ...phoneConflict.orphanUserIds,
+    ]);
 
     const hashedPassword = await hashPassword(data.password);
 
