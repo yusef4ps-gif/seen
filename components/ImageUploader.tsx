@@ -74,12 +74,37 @@ export default function ImageUploader({
         canvas.height = height;
 
         const ctx = canvas.getContext('2d');
+        const finalizeImageUpload = async (fallbackDataUrl: string, blob: Blob | null) => {
+          if (blob) {
+            try {
+              const ext = blob.type === 'image/png' ? 'png' : 'webp';
+              const fd = new FormData();
+              fd.append('file', blob, `image_${Date.now()}.${ext}`);
+              const res = await fetch('/api/upload', { method: 'POST', body: fd });
+              const data = await res.json();
+              if (res.ok && data?.success && typeof data.url === 'string') {
+                onChange(data.url);
+                setIsProcessing(false);
+                return;
+              }
+            } catch {
+              // Seamless fallback to inline WebP data URL if upload API is offline or throttled
+            }
+          }
+          onChange(fallbackDataUrl);
+          setIsProcessing(false);
+        };
+
         if (ctx) {
           ctx.drawImage(img, 0, 0, width, height);
-          // Export as compressed WebP or JPEG
           const optimizedDataUrl = canvas.toDataURL('image/webp', 0.78);
-          onChange(optimizedDataUrl);
-          setIsProcessing(false);
+          canvas.toBlob(
+            (blob) => {
+              void finalizeImageUpload(optimizedDataUrl, blob);
+            },
+            'image/webp',
+            0.78
+          );
         } else {
           // Fallback to raw base64
           onChange(event.target?.result as string);

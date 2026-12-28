@@ -13,8 +13,53 @@ import {
   resolveEffectiveLandingChoice,
   validateRequestedStoreCreationType,
   normalizeShowcaseSlug,
+  isStoreApprovalRequired,
 } from '../lib/platform-mode';
 import { partitionOrphanedStoreOwners } from '../lib/account-cleanup';
+import {
+  buildRateLimitKey,
+  evaluateRateLimitStatus,
+  extractClientIp,
+} from '../lib/rate-limit';
+import {
+  normalizeIdempotencyKey,
+  isPrismaUniqueConflict,
+  extractMaxNumericOrderNumber,
+} from '../lib/order-processor';
+import {
+  resolveBlobStoreName,
+  buildBlobAssetKey,
+} from '../lib/blob-storage';
+import {
+  buildCacheKey,
+  isUpstashRedisConfigured,
+  buildNetlifyCacheHeaders,
+} from '../lib/distributed-cache';
+import {
+  parseSentryDsn,
+  isSlowDuration,
+  redactSensitiveFields,
+  setTelemetryPersistenceEnabled,
+} from '../lib/observability';
+import {
+  computeRetryDelayMs,
+  runWithRetry,
+} from '../lib/async-queue';
+import {
+  executeWithAiFailover,
+  getAiCircuitSnapshot,
+  resetAiCircuitBreakersForTests,
+} from '../lib/ai-resilience';
+import {
+  isSensitiveScannerPath,
+  toSafeClientError,
+  buildContentSecurityPolicy,
+} from '../lib/security-utils';
+import {
+  isSequentialOrderNumberLookup,
+  isOrderOwnedByCustomer,
+  doesGuestPhoneMatchOrder,
+} from '../lib/order-auth';
 import { getSubscriptionExpiryInfo } from '../lib/store-helpers';
 import {
   isStoreOfferCurrentlyActive,
@@ -624,4 +669,219 @@ test('account-cleanup: identifies orphaned STORE_OWNER accounts while protecting
   ]);
   assert.equal(superAdmin.hasActiveConflict, true);
   assert.deepEqual(superAdmin.orphanUserIds, []);
+});
+
+test('rate-limit: builds normalized keys, evaluates quota windows, and extracts client IP', () => {
+  assert.equal(buildRateLimitKey('Auth:OTP:Send', ' User@Example.com '), 'rl:auth:otp:send:user@example.com');
+
+  const future = new Date(1_700_000_060_000);
+  const ok = evaluateRateLimitStatus(3, 5, future, 1_700_000_000_000);
+  assert.equal(ok.allowed, true);
+  assert.equal(ok.remaining, 2);
+  assert.equal(ok.retryAfterSeconds, 0);
+
+  const blocked = evaluateRateLimitStatus(6, 5, future, 1_700_000_000_000);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.remaining, 0);
+  assert.equal(blocked.retryAfterSeconds, 60);
+
+  const mockHeaders = new Headers({ 'x-forwarded-for': '1.2.3.4, 5.6.7.8' });
+  assert.equal(extractClientIp(mockHeaders), '1.2.3.4');
+  const cfHeaders = new Headers({ 'cf-connecting-ip': '9.9.9.9', 'x-forwarded-for': '1.2.3.4' });
+  assert.equal(extractClientIp(cfHeaders), '9.9.9.9');
+});
+
+test('order-processor helpers: normalizes idempotency keys, detects P2002 conflicts, and parses order numbers', () => {
+  assert.equal(normalizeIdempotencyKey('  idk_abc123  '), 'idk_abc123');
+  assert.equal(normalizeIdempotencyKey('   '), null);
+  assert.equal(normalizeIdempotencyKey(undefined), null);
+
+  assert.equal(
+    isPrismaUniqueConflict({ code: 'P2002', meta: { target: ['storeId', 'idempotencyKey'] } }, 'idempotencyKey'),
+    true
+  );
+  assert.equal(
+    isPrismaUniqueConflict({ code: 'P2002', meta: { target: ['storeId', 'orderNumber'] } }, 'idempotencyKey'),
+    false
+  );
+  assert.equal(
+    extractMaxNumericOrderNumber([{ orderNumber: '#1004' }, { orderNumber: '#1025' }, { orderNumber: 'bad' }]),
+    1025
+  );
+});
+
+test('blob-storage helpers: isolates preview contexts and builds valid object keys', () => {
+  assert.equal(resolveBlobStoreName('production'), 'seen-digital-assets');
+  assert.equal(resolveBlobStoreName('deploy-preview'), 'seen-digital-assets-preview');
+  assert.equal(resolveBlobStoreName('branch-deploy'), 'seen-digital-assets-branch');
+  assert.equal(buildBlobAssetKey('/1234_abc'), 'assets/1234_abc');
+});
+
+test('distributed-cache helpers: builds keys, detects Redis config, and generates Netlify CDN headers', () => {
+  assert.equal(buildCacheKey('Store', ' My-Slug '), 'seen:cache:store:my-slug');
+  assert.equal(isUpstashRedisConfigured({} as NodeJS.ProcessEnv), false);
+  assert.equal(
+    isUpstashRedisConfigured({
+      UPSTASH_REDIS_REST_URL: 'https://redis.upstash.io',
+      UPSTASH_REDIS_REST_TOKEN: 'secret-tok',
+    } as unknown as NodeJS.ProcessEnv),
+    true
+  );
+
+  const cdnHeaders = buildNetlifyCacheHeaders({
+    sMaxAgeSec: 30,
+    staleWhileRevalidateSec: 90,
+    tags: ['Stores-Directory', 'store-demo'],
+    varyQuery: ['storeId'],
+  });
+  assert.equal(cdnHeaders['Cache-Control'], 'public, max-age=0, must-revalidate');
+  assert.equal(cdnHeaders['Netlify-CDN-Cache-Control'], 'public, durable, s-maxage=30, stale-while-revalidate=90');
+  assert.equal(cdnHeaders['Netlify-Cache-Tag'], 'stores-directory,store-demo');
+  assert.equal(cdnHeaders['Netlify-Vary'], 'query=storeId');
+});
+
+test('observability helpers: parses Sentry DSN, detects slow durations, and redacts secrets', () => {
+  const parsed = parseSentryDsn('https://abc123def456@o99.ingest.sentry.io/778899');
+  assert.ok(parsed);
+  assert.equal(parsed?.endpoint, 'https://o99.ingest.sentry.io/api/778899/envelope/');
+  assert.ok(parsed?.authHeader.includes('sentry_key=abc123def456'));
+  assert.equal(parseSentryDsn('not-a-dsn'), null);
+
+  assert.equal(isSlowDuration(1200, 1000), true);
+  assert.equal(isSlowDuration(400, 1000), false);
+
+  const redacted = redactSensitiveFields({
+    storeSlug: 'demo',
+    apiKey: 'sk-secret',
+    nested: { passwordHash: '123', latencyMs: 42 },
+  });
+  assert.equal(redacted.storeSlug, 'demo');
+  assert.equal(redacted.apiKey, '[REDACTED]');
+  assert.equal(redacted.nested.passwordHash, '[REDACTED]');
+  assert.equal(redacted.nested.latencyMs, 42);
+});
+
+test('async-queue: retries transient failures with exponential backoff', async () => {
+  assert.equal(computeRetryDelayMs(1, 100, 1000), 100);
+  assert.equal(computeRetryDelayMs(2, 100, 1000), 200);
+  assert.equal(computeRetryDelayMs(5, 100, 1000), 1000);
+
+  let attempts = 0;
+  const result = await runWithRetry(
+    async () => {
+      attempts++;
+      if (attempts < 3) {
+        throw new Error('transient error');
+      }
+      return 'delivered';
+    },
+    { maxAttempts: 3, baseDelayMs: 5 }
+  );
+  assert.equal(result, 'delivered');
+  assert.equal(attempts, 3);
+});
+
+test('ai-resilience: fails over cleanly and trips circuit breaker after threshold failures', async () => {
+  setTelemetryPersistenceEnabled(false);
+  resetAiCircuitBreakersForTests();
+  try {
+    // 1. Primary (gemini) fails once -> automatically fails over to backup (openai)
+    const failoverRes = await executeWithAiFailover({
+      preferredProvider: 'gemini',
+      keys: { gemini: 'gem-key', openai: 'oai-key' },
+      execute: async (provider) => {
+        if (provider === 'gemini') throw new Error('Gemini 503');
+        return 'openai-ok';
+      },
+    });
+    assert.equal(failoverRes.result, 'openai-ok');
+    assert.equal(failoverRes.usedProvider, 'openai');
+    assert.equal(failoverRes.failoverUsed, true);
+
+    // 2. Trip gemini circuit with 2 more consecutive failures (total 3)
+    for (let i = 0; i < 2; i++) {
+      await executeWithAiFailover({
+        preferredProvider: 'gemini',
+        keys: { gemini: 'gem-key', openai: 'oai-key' },
+        execute: async (provider) => {
+          if (provider === 'gemini') throw new Error('Gemini down');
+          return 'openai-backup';
+        },
+      });
+    }
+    const snap = getAiCircuitSnapshot();
+    assert.equal(snap.gemini.effectiveState, 'OPEN');
+
+    // 3. Subsequent request must skip gemini immediately while circuit is OPEN
+    const calledProviders: string[] = [];
+    const directFallback = await executeWithAiFailover({
+      preferredProvider: 'gemini',
+      keys: { gemini: 'gem-key', openai: 'oai-key' },
+      execute: async (provider) => {
+        calledProviders.push(provider);
+        return 'openai-fast';
+      },
+    });
+    assert.deepEqual(calledProviders, ['openai']);
+    assert.equal(directFallback.usedProvider, 'openai');
+  } finally {
+    resetAiCircuitBreakersForTests();
+    setTelemetryPersistenceEnabled(true);
+  }
+});
+
+test('security-utils: blocks scanner dotfiles, sanitizes error leaks, and builds CSP directives', () => {
+  assert.equal(isSensitiveScannerPath('/.env'), true);
+  assert.equal(isSensitiveScannerPath('/.env.production'), true);
+  assert.equal(isSensitiveScannerPath('/.git/config'), true);
+  assert.equal(isSensitiveScannerPath('/wp-login.php'), true);
+  assert.equal(isSensitiveScannerPath('/store/demo'), false);
+
+  assert.equal(
+    toSafeClientError(new Error('Invalid `prisma.order.findFirst()` invocation SQL syntax'), 'خطأ عام'),
+    'خطأ عام'
+  );
+  assert.equal(toSafeClientError(new Error('المنتج غير متاح حالياً'), 'خطأ عام'), 'المنتج غير متاح حالياً');
+
+  const globalCsp = buildContentSecurityPolicy("'none'");
+  assert.ok(globalCsp.includes("object-src 'none'"));
+  assert.ok(globalCsp.includes("frame-ancestors 'none'"));
+  const storeCsp = buildContentSecurityPolicy("'self'");
+  assert.ok(storeCsp.includes("frame-ancestors 'self'"));
+});
+
+test('order-auth: enforces order ownership and blocks sequential IDOR or partial phone enumeration', () => {
+  assert.equal(isSequentialOrderNumberLookup('#1001'), true);
+  assert.equal(isSequentialOrderNumberLookup('1005'), true);
+  assert.equal(isSequentialOrderNumberLookup('cmw2abc123def456'), false);
+
+  const sampleOrder = { storeId: 's1', customerId: 'c1', customerPhone: '+967 771 234 567' };
+  assert.equal(isOrderOwnedByCustomer(sampleOrder, { storeId: 's1', customerId: 'c1' }), true);
+  assert.equal(isOrderOwnedByCustomer(sampleOrder, { storeId: 's2', customerId: 'c1' }), false);
+  assert.equal(isOrderOwnedByCustomer(sampleOrder, { storeId: 's1', customerId: 'c_other', phone: '771234567' }), true);
+  assert.equal(isOrderOwnedByCustomer(sampleOrder, { storeId: 's1', customerId: 'c_other', phone: '779999999' }), false);
+
+  assert.equal(doesGuestPhoneMatchOrder('+967 771 234 567', '771234567'), true);
+  assert.equal(doesGuestPhoneMatchOrder('+967 771 234 567', '234567'), false);
+});
+
+test('currency-engine: converts YER_ADEN delivery cost accurately into SAR without treating 3000 as SAR or dividing by zero', () => {
+  const sarFromYer = convertCurrency(3000, 'YER_ADEN', 'SAR');
+  assert.ok(sarFromYer > 5 && sarFromYer < 10, `Expected ~5.89 SAR, got ${sarFromYer}`);
+
+  // Zero rates inside flat customRates must fall back to defaults cleanly
+  const withZeros = convertCurrency(3000, 'YER_ADEN', 'SAR', { YER_ADEN: 0, SAR: 0 });
+  assert.equal(withZeros, sarFromYer);
+
+  // Nested SAR -> YER_ADEN custom rate
+  const nestedRate = convertCurrency(3000, 'YER_ADEN', 'SAR', { SAR: { YER_ADEN: 500 } });
+  assert.equal(nestedRate, 6);
+});
+
+test('platform-mode: isStoreApprovalRequired defaults to true unless explicitly disabled', () => {
+  assert.equal(isStoreApprovalRequired(undefined), true);
+  assert.equal(isStoreApprovalRequired(null), true);
+  assert.equal(isStoreApprovalRequired('true'), true);
+  assert.equal(isStoreApprovalRequired('false'), false);
+  assert.equal(isStoreApprovalRequired('FALSE'), false);
 });

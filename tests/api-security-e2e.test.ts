@@ -113,8 +113,17 @@ test('API digital upload: accepts Word (.docx), persists to PostgreSQL, serves d
     assert.equal(dlRes.status, 200);
     assert.equal(dlRes.headers.get('x-content-type-options'), 'nosniff');
     assert.ok((dlRes.headers.get('content-disposition') || '').includes('attachment'));
+    const etag = dlRes.headers.get('etag');
+    assert.ok(etag);
+    assert.ok((dlRes.headers.get('netlify-cdn-cache-control') || '').includes('durable'));
     const dlBuf = Buffer.from(await dlRes.arrayBuffer());
     assert.deepEqual(dlBuf, sampleBytes);
+
+    // Conditional ETag validation (304 Not Modified)
+    const cachedRes = await fetch(`${BASE_URL}${upJson.url}`, {
+      headers: { 'If-None-Match': etag },
+    });
+    assert.equal(cachedRes.status, 304);
   } finally {
     if (createdKey) {
       await prisma.siteContent.delete({ where: { key: createdKey } }).catch(() => {});
@@ -155,11 +164,75 @@ test('Auth & Public routes: /favicon.ico returns 200, /api/logout supports POST,
   for (const path of ['/', '/login', '/seenlogin5xa', '/seenaylogin7x', '/create-store', '/store/abbasalaghber']) {
     const pageRes = await fetch(`${BASE_URL}${path}`);
     assert.equal(pageRes.status, 200, `Expected 200 on ${path}, got ${pageRes.status}`);
+    assert.equal(pageRes.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+    assert.equal(pageRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(pageRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    const csp = pageRes.headers.get('content-security-policy') || '';
+    assert.ok(csp.includes("object-src 'none'"));
     if (path.startsWith('/store/')) {
       assert.equal(pageRes.headers.get('x-frame-options'), 'SAMEORIGIN');
-      assert.ok((pageRes.headers.get('content-security-policy') || '').includes("frame-ancestors 'self'"));
+      assert.ok(csp.includes("frame-ancestors 'self'"));
     } else {
       assert.equal(pageRes.headers.get('x-frame-options'), 'DENY');
+      assert.ok(csp.includes("frame-ancestors 'none'"));
     }
   }
+});
+
+test('API security: blocks dotfiles (.env, .git) and prevents IDOR / partial phone enumeration on orders', async () => {
+  for (const probePath of ['/.env', '/.env.production', '/.git/config', '/wp-login.php']) {
+    const probeRes = await fetch(`${BASE_URL}${probePath}`);
+    assert.equal(probeRes.status, 404, `Expected 404 for ${probePath}, got ${probeRes.status}`);
+  }
+
+  const sampleOrder = await prisma.order.findFirst({
+    where: { customerPhone: { not: '' } },
+    select: { id: true, orderNumber: true, customerPhone: true },
+  });
+  if (sampleOrder) {
+    const unauthById = await fetch(`${BASE_URL}/api/orders/${encodeURIComponent(sampleOrder.id)}`);
+    assert.equal(unauthById.status, 401);
+
+    const unauthByNum = await fetch(`${BASE_URL}/api/orders/${encodeURIComponent(sampleOrder.orderNumber)}`);
+    assert.equal(unauthByNum.status, 401);
+
+    const digits = sampleOrder.customerPhone.replace(/[^0-9]/g, '');
+    if (digits.length >= 6) {
+      const partialGuess = await fetch(
+        `${BASE_URL}/api/orders/${encodeURIComponent(sampleOrder.id)}?phone=${digits.slice(-6)}`
+      );
+      assert.equal(partialGuess.status, 401);
+    }
+
+    const seqWithPhone = await fetch(
+      `${BASE_URL}/api/orders/${encodeURIComponent(sampleOrder.orderNumber)}?phone=${encodeURIComponent(sampleOrder.customerPhone)}`
+    );
+    assert.equal(seqWithPhone.status, 401);
+  }
+});
+
+test('Observability, CDN headers, & background queue security checks', async () => {
+  const healthRes = await fetch(`${BASE_URL}/api/health`);
+  assert.equal(healthRes.status, 200);
+  assert.equal(healthRes.headers.get('cache-control'), 'no-store');
+  const healthJson = await healthRes.json();
+  assert.equal(healthJson.database?.connected, true);
+  assert.ok(['healthy', 'degraded'].includes(healthJson.status));
+  assert.ok(['netlify-blobs', 'postgres-fallback'].includes(healthJson.storage?.mode));
+
+  const storesRes = await fetch(`${BASE_URL}/api/stores`);
+  assert.equal(storesRes.status, 200);
+  assert.ok((storesRes.headers.get('netlify-cdn-cache-control') || '').includes('s-maxage=30'));
+  assert.equal(storesRes.headers.get('netlify-cache-tag'), 'stores-directory');
+
+  const prodsRes = await fetch(`${BASE_URL}/api/products?storeId=nonexistent`);
+  assert.equal(prodsRes.status, 200);
+  assert.equal(prodsRes.headers.get('netlify-vary'), 'query=storeId');
+
+  const unauthJobRes = await fetch(`${BASE_URL}/api/jobs/process`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jobType: 'send-email', payload: {} }),
+  });
+  assert.equal(unauthJobRes.status, 401);
 });

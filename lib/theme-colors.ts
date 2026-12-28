@@ -71,7 +71,7 @@ export const CURATED_COLOR_PALETTES: CuratedColorPalette[] = [
   {
     id: 'royal-blue-light',
     name: 'أزرق سماوي ناصع',
-    description: 'واجهة فاتحة بلمسة زرقاء رسمية للاستشارات والتدريب',
+    description: 'واجهة فاتحة بلمسة زرقاء رسمية للاستشارات والخدمات المهنية',
     colors: {
       primary: '#2563eb',
       secondary: '#0ea5e9',

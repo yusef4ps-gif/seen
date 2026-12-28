@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { requireStoreOwner, requireAuth } from '@/app/actions/auth';
 import { invalidateCachedProducts, invalidateCachedNotifications } from '@/lib/server-cache';
+import { distributedCacheDelete, purgeNetlifyCacheTags } from '@/lib/distributed-cache';
 
 export async function createProductAction(data: any) {
   try {
@@ -46,6 +47,8 @@ export async function createProductAction(data: any) {
 
     invalidateCachedProducts(data.storeId);
     invalidateCachedNotifications(data.storeId);
+    void distributedCacheDelete('products', [data.storeId]);
+    void purgeNetlifyCacheTags([`products-${data.storeId}`, 'products-all']);
 
     try {
       if (store.slug) {
@@ -108,6 +111,8 @@ export async function updateProductAction(id: string, data: any) {
     });
     invalidateCachedProducts(existingProduct.storeId);
     invalidateCachedNotifications(existingProduct.storeId);
+    void distributedCacheDelete('products', [existingProduct.storeId]);
+    void purgeNetlifyCacheTags([`products-${existingProduct.storeId}`, 'products-all']);
     try {
       revalidatePath(`/merchant/[slug]/inventory`, 'page');
       revalidatePath(`/merchant/[slug]/products`, 'page');
@@ -133,6 +138,8 @@ export async function deleteProductAction(id: string) {
     });
     invalidateCachedProducts(existingProduct.storeId);
     invalidateCachedNotifications(existingProduct.storeId);
+    void distributedCacheDelete('products', [existingProduct.storeId]);
+    void purgeNetlifyCacheTags([`products-${existingProduct.storeId}`, 'products-all']);
     return { success: true };
   } catch (error) {
     console.error('Error deleting product:', error);

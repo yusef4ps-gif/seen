@@ -12,6 +12,11 @@ export const PINNED_SHOWCASE_STORE_SLUG_KEY = 'pinned_showcase_store_slug';
 export const PINNED_SHOWCASE_SERVICE_SLUG_KEY = 'pinned_showcase_service_slug';
 export const LANDING_HERO_LAPTOP_IMAGE_KEY = 'landing_hero_laptop_image';
 export const LANDING_HERO_PHONE_IMAGE_KEY = 'landing_hero_phone_image';
+export const REQUIRE_STORE_APPROVAL_KEY = 'require_store_approval';
+
+export function isStoreApprovalRequired(raw?: string | null): boolean {
+  return (raw || '').trim().toLowerCase() !== 'false';
+}
 
 export interface PinnedShowcaseItem {
   id: string;

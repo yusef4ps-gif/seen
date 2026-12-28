@@ -61,8 +61,10 @@ export function convertCurrency(
   // 2. Fallback to old flat map logic (rates relative to USD)
   // If customRates is nested, this flat fallback might not find the keys, which is fine, it will use defaults.
   const flatRates = (customRates && typeof customRates[fromCode] !== 'object') ? customRates : {};
-  const rateFrom = flatRates?.[fromCode] ?? (DEFAULT_CURRENCIES as Record<string, CurrencyConfig>)[fromCode]?.rateToUSD ?? 1.0;
-  const rateTo = flatRates?.[toCode] ?? (DEFAULT_CURRENCIES as Record<string, CurrencyConfig>)[toCode]?.rateToUSD ?? 1.0;
+  const rawFrom = Number(flatRates?.[fromCode]);
+  const rawTo = Number(flatRates?.[toCode]);
+  const rateFrom = (rawFrom > 0 ? rawFrom : undefined) ?? (DEFAULT_CURRENCIES as Record<string, CurrencyConfig>)[fromCode]?.rateToUSD ?? 1.0;
+  const rateTo = (rawTo > 0 ? rawTo : undefined) ?? (DEFAULT_CURRENCIES as Record<string, CurrencyConfig>)[toCode]?.rateToUSD ?? 1.0;
 
   // Convert from source to USD baseline, then from USD to target
   const amountInUSD = amount / rateFrom;

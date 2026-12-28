@@ -3,308 +3,29 @@
 import { prisma } from '@/lib/prisma';
 import { CurrencyCode, OrderItem } from '@/lib/types';
 import { requireStoreOwner } from '@/app/actions/auth';
-import { sendEmail, EmailTemplates } from '@/lib/notification-engine';
+import { dispatchEmailJob } from '@/lib/async-queue';
 import { convertCurrency } from '@/lib/currency-engine';
 import { extractDigitalMetaFromTags } from '@/lib/digital-assets';
-import { getCustomerProductOwnershipMap } from '@/lib/customer-portal-utils';
+import { createAuthoritativeOrder } from '@/lib/order-processor';
+import { enforceServerRateLimit } from '@/lib/rate-limit';
 import { invalidateCachedProducts, invalidateCachedCoupons, invalidateCachedNotifications } from '@/lib/server-cache';
+import { authorizeOrderAccess, isSequentialOrderNumberLookup } from '@/lib/order-auth';
+import { getCurrentCustomerAction } from '@/app/actions/customer-auth';
+import { toSafeClientError } from '@/lib/security-utils';
 
 export async function createOrderAction(data: any) {
-  try {
-    const store = await prisma.store.findFirst({
-      where: {
-        OR: [{ id: data.storeId }, { slug: data.storeId }]
-      }
-    });
-    if (!store) {
-      return { success: false, error: 'المتجر غير موجود.' };
-    }
-    if (store.planStatus === 'suspended') {
-      return { success: false, error: 'المتجر موقوف مؤقتاً ولا يمكن استقبال طلبات جديدة حالياً.' };
-    }
-
-    const effectiveStoreId = store.id;
-    const orderCurrency = (data.currency || store.baseCurrency || 'SAR') as CurrencyCode;
-
-    let customRates: any = {};
-    try { customRates = store.customRates ? JSON.parse(store.customRates) : {}; } catch {}
-    let themeCfg: any = {};
-    try { themeCfg = store.themeConfig ? JSON.parse(store.themeConfig) : {}; } catch {}
-    const isServiceStore =
-      themeCfg?.storeType === 'SERVICE' ||
-      themeCfg?.storeType === 'DIGITAL' ||
-      themeCfg?.presetId === 'service-expert';
-
-    const rawItems: any[] = Array.isArray(data.items) ? data.items : [];
-    if (rawItems.length === 0) {
-      return { success: false, error: 'السلة فارغة.' };
-    }
-
-    const prodIds = rawItems.map(i => i?.productId).filter(Boolean);
-    const dbProducts = await prisma.product.findMany({
-      where: { id: { in: prodIds }, storeId: effectiveStoreId },
-      include: { variants: true }
-    });
-    const productMap = new Map(dbProducts.map(p => [p.id, p]));
-
-    let authoritativeSubtotalBase = 0;
-    const sanitizedItems = rawItems.map(item => {
-      const qty = Math.max(1, Math.round(Number(item?.quantity) || 1));
-      const dbProd = item?.productId ? productMap.get(item.productId) : undefined;
-      if (dbProd) {
-        const variant = item.variantId ? dbProd.variants.find(v => v.id === item.variantId) : undefined;
-        const unitBase = variant?.priceOverride ?? dbProd.price;
-        const digitalMeta = extractDigitalMetaFromTags(dbProd.tags);
-        authoritativeSubtotalBase += unitBase * qty;
-        return {
-          ...item,
-          productName: dbProd.name,
-          price: unitBase,
-          quantity: qty,
-          total: unitBase * qty,
-          digitalFileUrl: digitalMeta.digitalFileUrl || item?.digitalFileUrl || '',
-          digitalFileName: digitalMeta.digitalFileName || item?.digitalFileName || '',
-          digitalFileAccess: digitalMeta.digitalFileUrl
-            ? digitalMeta.digitalFileAccess
-            : (item?.digitalFileAccess || 'instant'),
-        };
-      }
-      const fallbackPrice = Math.max(0, Number(item?.price) || 0);
-      authoritativeSubtotalBase += fallbackPrice * qty;
-      return { ...item, price: fallbackPrice, quantity: qty, total: fallbackPrice * qty };
-    });
-
-    // If matching DB products use baseCurrency, convert subtotal into requested orderCurrency
-    const baseProdCurrency = (dbProducts[0]?.baseCurrency || store.baseCurrency || 'SAR') as CurrencyCode;
-    const authoritativeSubtotal = convertCurrency(authoritativeSubtotalBase, baseProdCurrency, orderCurrency, customRates);
-
-    let authoritativeShipping = 0;
-    if (!isServiceStore && data.deliveryType !== 'pickup') {
-      let shippingList: any[] = [];
-      try { shippingList = store.shippingMethods ? JSON.parse(store.shippingMethods) : []; } catch {}
-      const activeDelivery = shippingList.find((m: any) => m.isActive && !m.isPickup);
-      authoritativeShipping = activeDelivery ? Number(activeDelivery.cost) || 0 : (Number(data.shippingCost) || 0);
-    }
-
-    let authoritativeDiscount = 0;
-    let validCouponId: string | null = null;
-    if (data.couponCode && typeof data.couponCode === 'string') {
-      const coupon = await prisma.coupon.findUnique({
-        where: { storeId_code: { storeId: effectiveStoreId, code: data.couponCode.trim().toUpperCase() } }
-      });
-      if (
-        coupon &&
-        coupon.isActive &&
-        (coupon.maxUses === 0 || coupon.usageCount < coupon.maxUses) &&
-        (!coupon.expiry || new Date() <= coupon.expiry)
-      ) {
-        validCouponId = coupon.id;
-        if (coupon.type === 'shipping') {
-          authoritativeShipping = 0;
-        } else if (coupon.type === 'percentage') {
-          authoritativeDiscount = Math.round(authoritativeSubtotal * (coupon.discount / 100) * 100) / 100;
-        } else if (coupon.type === 'fixed') {
-          authoritativeDiscount = convertCurrency(coupon.discount, (store.baseCurrency || 'SAR') as CurrencyCode, orderCurrency, customRates);
-        }
-      }
-    }
-
-    const authoritativeTotal = Math.max(0, Math.round((authoritativeSubtotal + authoritativeShipping - authoritativeDiscount) * 100) / 100);
-    const effectivePaymentMethod = authoritativeTotal <= 0 ? 'free' : (data.paymentMethod || 'cod');
-    const effectiveStatus = authoritativeTotal <= 0 || effectivePaymentMethod === 'cod' ? 'new' : 'pending_payment';
-
-    // Determine the next sequential order number and resolve CRM customer in parallel
-    let linkedCustomerId = data.customerId || null;
-    const cleanPhone = data.customerPhone ? data.customerPhone.replace(/[^0-9]/g, '') : '';
-    const cleanEmail = data.customerEmail ? String(data.customerEmail).trim().toLowerCase() : '';
-
-    const [storeOrderCount, existingCustomer] = await Promise.all([
-      prisma.order.count({
-        where: { storeId: effectiveStoreId },
-      }),
-      !linkedCustomerId && effectiveStoreId && (cleanPhone || cleanEmail)
-        ? prisma.customer.findFirst({
-            where: {
-              storeId: effectiveStoreId,
-              OR: [
-                ...(cleanPhone ? [{ phone: cleanPhone }, { phone: data.customerPhone }] : []),
-                ...(cleanEmail ? [{ email: { equals: cleanEmail, mode: 'insensitive' as const } }] : []),
-              ],
-            },
-            select: { id: true },
-          })
-        : Promise.resolve(null),
-    ]);
-
-    const sequentialOrderNumber = `#${1000 + storeOrderCount + 1}`;
-    if (!linkedCustomerId && existingCustomer) {
-      linkedCustomerId = existingCustomer.id;
-    }
-
-    // Prevent duplicate claims/orders for already-active digital products or non-expired subscriptions
-    if (linkedCustomerId && sanitizedItems.length === 1 && sanitizedItems[0]?.productId) {
-      const targetProdId = sanitizedItems[0].productId;
-      const targetProd = productMap.get(targetProdId);
-      const targetHasDigital = Boolean(sanitizedItems[0].digitalFileUrl);
-      const targetIsTracked = Boolean(targetHasDigital || authoritativeTotal <= 0);
-      if (targetIsTracked) {
-        const existingOrders = await prisma.order.findMany({
-          where: {
-            storeId: effectiveStoreId,
-            customerId: linkedCustomerId,
-            status: { not: 'cancelled' },
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 40,
-        });
-        const enrichedProducts = dbProducts.map((p) => ({
-          ...p,
-          ...extractDigitalMetaFromTags(p.tags),
-        }));
-        const ownershipMap = getCustomerProductOwnershipMap(existingOrders, enrichedProducts, isServiceStore);
-        const existingActive = ownershipMap.get(targetProdId);
-        if (existingActive?.isActive && (existingActive.digitalFileUrl || targetProd?.price === 0)) {
-          const matchedOrder = existingOrders.find((o) => o.id === existingActive.orderId);
-          return {
-            success: true,
-            alreadyOwned: true,
-            order: matchedOrder,
-          };
-        }
-      }
-    }
-
-    // 1. Create the order with server-computed amounts
-    const order = await prisma.order.create({
-      data: {
-        id: data.id,
-        orderNumber: sequentialOrderNumber,
-        storeId: effectiveStoreId,
-        customerId: linkedCustomerId,
-        customerName: data.customerName || 'عميل المتجر',
-        customerPhone: data.customerPhone || 'غير مسجل',
-        city: data.city,
-        address: data.address,
-        deliveryType: data.deliveryType,
-        items: JSON.stringify(sanitizedItems),
-        subtotal: authoritativeSubtotal,
-        shippingCost: authoritativeShipping,
-        discount: authoritativeDiscount,
-        total: authoritativeTotal,
-        currency: orderCurrency,
-        paymentMethod: effectivePaymentMethod,
-        paymentProofUrl: authoritativeTotal <= 0 ? undefined : data.paymentProofUrl,
-        paymentProofStatus: authoritativeTotal <= 0 ? undefined : (data.paymentProofStatus || 'unverified'),
-        status: effectiveStatus,
-        notes: data.notes,
-      }
-    });
-
-    // Run independent post-order updates in parallel so checkout/free claims respond quickly
-    const postOrderTasks: Promise<any>[] = [];
-
-    if (validCouponId) {
-      postOrderTasks.push(
-        prisma.coupon.update({
-          where: { id: validCouponId },
-          data: { usageCount: { increment: 1 } }
-        }).catch(() => {})
-      );
-      invalidateCachedCoupons(effectiveStoreId);
-    }
-
-    if (linkedCustomerId) {
-      postOrderTasks.push(
-        prisma.customer.update({
-          where: { id: linkedCustomerId },
-          data: {
-            ordersCount: { increment: 1 },
-            totalSpent: { increment: authoritativeTotal },
-            lastLoginAt: new Date()
-          }
-        }).catch(err => console.error('Failed to update customer CRM stats:', err))
-      );
-    }
-
-    if (data.items && Array.isArray(data.items)) {
-      for (const item of data.items) {
-        if (!item?.productId) continue;
-        const qty = Math.max(1, Number(item.quantity) || 1);
-        postOrderTasks.push(
-          prisma.product.findUnique({ where: { id: item.productId }, select: { id: true, stock: true } })
-            .then((prodExists) => {
-              if (!prodExists) return null;
-              return prisma.product.update({
-                where: { id: item.productId },
-                data: {
-                  stock: { decrement: Math.min(qty, Math.max(0, prodExists.stock)) },
-                  salesCount: { increment: qty }
-                }
-              });
-            })
-            .catch(() => null)
-        );
-
-        if (item.variantId) {
-          postOrderTasks.push(
-            prisma.productVariant.findUnique({ where: { id: item.variantId }, select: { id: true, stock: true } })
-              .then((variantExists) => {
-                if (!variantExists) return null;
-                return prisma.productVariant.update({
-                  where: { id: item.variantId },
-                  data: {
-                    stock: { decrement: Math.min(qty, Math.max(0, variantExists.stock)) }
-                  }
-                });
-              })
-              .catch(() => null)
-          );
-        }
-      }
-    }
-
-    if (data.customerPhone && effectiveStoreId) {
-      postOrderTasks.push(
-        prisma.abandonedCart.updateMany({
-          where: {
-            storeId: effectiveStoreId,
-            customerPhone: data.customerPhone,
-            recovered: false
-          },
-          data: {
-            recovered: true
-          }
-        }).catch(() => null)
-      );
-    }
-
-    if (store && store.email) {
-      sendEmail({
-        to: store.email,
-        subject: `🛒 طلب جديد في متجرك (${sequentialOrderNumber}) بقيمة ${data.total} ${data.currency}`,
-        html: EmailTemplates.MerchantNewOrder(
-          store.name,
-          sequentialOrderNumber,
-          data.customerName || 'عميل المتجر',
-          data.total,
-          data.currency,
-          `/merchant/${store.slug}/orders`
-        )
-      }).catch(err => console.error('Failed to send merchant order alert email:', err));
-    }
-
-    if (postOrderTasks.length > 0) {
-      await Promise.all(postOrderTasks);
-    }
-
-    invalidateCachedProducts(effectiveStoreId);
-    invalidateCachedNotifications(effectiveStoreId);
-
-    return { success: true, order };
-  } catch (error) {
-    console.error('Error creating order:', error);
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+  const rl = await enforceServerRateLimit({
+    scope: 'order:create',
+    identifierSuffix: data?.storeId ? String(data.storeId) : undefined,
+    maxRequests: 30,
+    windowMs: 5 * 60 * 1000,
+    errorMessage: 'تم إرسال عدد كبير من الطلبات في وقت قصير. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.',
+  });
+  if (!rl.allowed) {
+    return { success: false, error: rl.error };
   }
+
+  return createAuthoritativeOrder(data);
 }
 
 export async function updateOrderStatusAction(id: string, status: string) {
@@ -377,11 +98,12 @@ export async function updateOrderStatusAction(id: string, status: string) {
         const store = await prisma.store.findUnique({ where: { id: order.storeId } });
         if (store) {
           try {
-            const storeUrl = `${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'}/store/${store.slug}`;
-            await sendEmail({
-              to: customerEmail,
-              subject: `تم استلام طلبك! شكراً لاختيارك متجر ${store.name}`,
-              html: `
+            const storeUrl = `${process.env.NEXT_PUBLIC_BASE_URL || 'https://seens.net'}/store/${store.slug}`;
+            void dispatchEmailJob(
+              {
+                to: customerEmail,
+                subject: `تم استلام طلبك! شكراً لاختيارك متجر ${store.name}`,
+                html: `
                 <div dir="rtl" style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; background-color: #f8fafc; padding: 20px; border-radius: 10px;">
                   <h2 style="color: #0f172a; text-align: center;">تم تسليم طلبك بنجاح 🎉</h2>
                   <p style="color: #475569; font-size: 16px; line-height: 1.5; text-align: right;">
@@ -401,10 +123,12 @@ export async function updateOrderStatusAction(id: string, status: string) {
                     شكراً لتسوقك من متجر ${store.name}
                   </p>
                 </div>
-              `
-            });
+              `,
+              },
+              updatedOrder.id
+            );
           } catch (emailError) {
-            console.error('Failed to send delivery email:', emailError);
+            console.error('Failed to queue delivery email:', emailError);
           }
         }
       }
@@ -413,7 +137,7 @@ export async function updateOrderStatusAction(id: string, status: string) {
     return { success: true, order: updatedOrder };
   } catch (error) {
     console.error('Error updating order status:', error);
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, error: toSafeClientError(error, 'تعذر تحديث حالة الطلب.') };
   }
 }
 
@@ -434,7 +158,7 @@ export async function verifyPaymentProofAction(id: string, status: string) {
     return { success: true, order };
   } catch (error) {
     console.error('Error verifying payment:', error);
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, error: toSafeClientError(error, 'تعذر تأكيد إيصال الدفع.') };
   }
 }
 
@@ -475,7 +199,7 @@ export async function captureAbandonedCartAction(data: any) {
     }
   } catch (error) {
     console.error('Error capturing abandoned cart:', error);
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, error: toSafeClientError(error, 'تعذر حفظ السلة المتروكة.') };
   }
 }
 
@@ -492,7 +216,7 @@ export async function getStoreReturnsAction(storeId: string) {
     return { success: true, returns };
   } catch (error) {
     console.error('Error fetching returns:', error);
-    return { success: false, error: error instanceof Error ? error.message : String(error), returns: [] };
+    return { success: false, error: toSafeClientError(error, 'تعذر جلب طلبات الاسترجاع.'), returns: [] };
   }
 }
 
@@ -527,7 +251,7 @@ export async function createOrderReturnAction(data: { orderId: string; storeId: 
     return { success: true, orderReturn };
   } catch (error) {
     console.error('Error creating order return:', error);
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, error: toSafeClientError(error, 'تعذر إنشاء طلب الاسترجاع.') };
   }
 }
 
@@ -568,20 +292,23 @@ export async function updateOrderReturnStatusAction(returnId: string, storeId: s
     return { success: true, orderReturn: updatedReturn };
   } catch (error) {
     console.error('Error updating order return status:', error);
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, error: toSafeClientError(error, 'تعذر تحديث حالة الاسترجاع.') };
   }
 }
 
 export async function customerConfirmDeliveryAction(orderId: string) {
   try {
-    // In a real app we'd verify the customer token here, but since this is for demonstration
-    // we'll just allow the update if the order exists and is shipped.
     const order = await prisma.order.findUnique({ where: { id: orderId } });
-    
+
     if (!order) {
       return { success: false, error: 'الطلب غير موجود' };
     }
-    
+
+    const access = await authorizeOrderAccess(order);
+    if (!access.authorized) {
+      return { success: false, error: 'غير مصرح لك بتعديل حالة هذا الطلب' };
+    }
+
     if (order.status !== 'shipped') {
       return { success: false, error: 'لا يمكن تأكيد الاستلام إلا للطلبات المشحونة' };
     }
@@ -591,25 +318,44 @@ export async function customerConfirmDeliveryAction(orderId: string) {
       data: { status: 'delivered' }
     });
 
+    invalidateCachedNotifications(order.storeId);
+
     return { success: true, order: updatedOrder };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    console.error('Error confirming delivery:', error);
+    return { success: false, error: toSafeClientError(error, 'تعذر تأكيد استلام الطلب.') };
   }
 }
 
-export async function getOrderByIdAction(orderId: string) {
+export async function getOrderByIdAction(orderId: string, expectedStoreId?: string) {
   try {
+    if (!orderId || typeof orderId !== 'string') return null;
+    const trimmed = orderId.trim();
+    const sequentialLookup = isSequentialOrderNumberLookup(trimmed);
+
     const order = await prisma.order.findFirst({
       where: {
-        OR: [
-          { id: orderId },
-          { orderNumber: orderId }
-        ]
-      }
+        ...(expectedStoreId ? { storeId: expectedStoreId } : {}),
+        ...(sequentialLookup
+          ? { orderNumber: trimmed }
+          : {
+              OR: [{ id: trimmed }, { orderNumber: trimmed }],
+            }),
+      },
     });
-    
+
     if (!order) return null;
-    
+
+    const access = await authorizeOrderAccess(order);
+    if (!access.authorized) {
+      return null;
+    }
+
+    // Sequential #orderNumber lookup is restricted strictly to store owners / super admins
+    if (sequentialLookup && access.actor !== 'owner') {
+      return null;
+    }
+
     return {
       ...order,
       items: typeof order.items === 'string' ? JSON.parse(order.items) : order.items
@@ -622,12 +368,37 @@ export async function getOrderByIdAction(orderId: string) {
 
 export async function getCustomerOrdersAction(storeId: string, identifier: string, type: 'phone' | 'email' | 'id' = 'phone', secondaryIdentifier?: string) {
   try {
+    let authorized = false;
+    try {
+      await requireStoreOwner(storeId);
+      authorized = true;
+    } catch {}
+
+    let verifiedCustomerPhone: string | undefined;
+    if (!authorized) {
+      const customerSession = await getCurrentCustomerAction();
+      if (
+        customerSession &&
+        customerSession.storeId === storeId &&
+        type === 'id' &&
+        customerSession.customerId === identifier
+      ) {
+        authorized = true;
+        verifiedCustomerPhone = customerSession.phone || undefined;
+      }
+    }
+
+    if (!authorized) {
+      return [];
+    }
+
     const whereClause: any = { storeId };
 
     if (type === 'id') {
+      const fallbackPhone = verifiedCustomerPhone || secondaryIdentifier;
       whereClause.OR = [
         { customerId: identifier },
-        ...(secondaryIdentifier ? [{ customerPhone: secondaryIdentifier }] : [])
+        ...(fallbackPhone ? [{ customerPhone: fallbackPhone }] : [])
       ];
     } else {
       whereClause.customerPhone = identifier;
@@ -725,7 +496,7 @@ export async function markAbandonedCartRecoveredAction(cartId: string) {
     return { success: true, cart: updated };
   } catch (error) {
     console.error('Error marking cart recovered:', error);
-    return { success: false, error: String(error) };
+    return { success: false, error: toSafeClientError(error, 'تعذر تحديث حالة السلة.') };
   }
 }
 
@@ -735,6 +506,11 @@ export async function requestOrderReturnAction(data: { orderId: string; reason: 
     const order = await prisma.order.findUnique({ where: { id: data.orderId } });
     if (!order) return { success: false, error: 'الطلب غير موجود' };
 
+    const access = await authorizeOrderAccess(order);
+    if (!access.authorized) {
+      return { success: false, error: 'غير مصرح لك بتقديم طلب استرجاع لهذا الطلب' };
+    }
+
     if (order.status !== 'delivered') {
       return { success: false, error: 'لا يمكن إرجاع هذا الطلب لأن حالته ليست مكتملة' };
     }
@@ -742,6 +518,17 @@ export async function requestOrderReturnAction(data: { orderId: string; reason: 
     if (!Array.isArray(data.items) || data.items.length === 0) {
       return { success: false, error: 'يرجى تحديد منتج واحد على الأقل للاسترجاع' };
     }
+
+    const safeAttachments = Array.isArray(data.attachments)
+      ? data.attachments
+          .filter(
+            (att): att is string =>
+              typeof att === 'string' &&
+              att.length <= 2_500_000 &&
+              (att.startsWith('data:image/') || att.startsWith('/api/digital/') || att.startsWith('https://'))
+          )
+          .slice(0, 5)
+      : [];
 
     let refundAmount = 0;
     const orderItems = typeof order.items === 'string' ? JSON.parse(order.items) : (order.items || []);
@@ -763,9 +550,9 @@ export async function requestOrderReturnAction(data: { orderId: string; reason: 
         orderId: data.orderId,
         storeId: order.storeId,
         refundAmount: refundAmount,
-        reason: data.reason,
+        reason: String(data.reason || '').slice(0, 1000),
         items: JSON.stringify(data.items),
-        attachments: data.attachments && data.attachments.length > 0 ? JSON.stringify(data.attachments) : null,
+        attachments: safeAttachments.length > 0 ? JSON.stringify(safeAttachments) : null,
         status: 'pending_approval',
       }
     });
@@ -777,9 +564,11 @@ export async function requestOrderReturnAction(data: { orderId: string; reason: 
       data: { status: isFullReturn ? 'returned' : 'partially_returned' }
     });
 
+    invalidateCachedNotifications(order.storeId);
+
     return { success: true, orderReturn };
   } catch (error) {
     console.error('Error requesting order return:', error);
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, error: toSafeClientError(error, 'تعذر إرسال طلب الاسترجاع، حاول مرة أخرى.') };
   }
 }

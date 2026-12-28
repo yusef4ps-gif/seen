@@ -4,37 +4,56 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import OpenAI from 'openai';
 import prisma from '@/lib/prisma';
 import { requireAuth } from '@/app/actions/auth';
+import { enforceServerRateLimit } from '@/lib/rate-limit';
+import { AiProvider, executeWithAiFailover } from '@/lib/ai-resilience';
+import { measureOperation } from '@/lib/observability';
 
-// Helper to get active AI provider and key
-async function getAiConfig() {
-  const providerRow = await prisma.siteContent.findUnique({ where: { key: 'ai_provider' } });
-  const provider = providerRow?.value || 'gemini'; // default to gemini
+// Helper to resolve primary AI provider + all configured fallback provider keys
+async function getAiConfig(): Promise<{
+  preferredProvider: AiProvider;
+  keys: { gemini: string; openai: string };
+}> {
+  const [providerRow, openaiRow, geminiRow] = await Promise.all([
+    prisma.siteContent.findUnique({ where: { key: 'ai_provider' } }),
+    prisma.siteContent.findUnique({ where: { key: 'ai_openai_api_key' } }),
+    prisma.siteContent.findUnique({ where: { key: 'ai_gemini_api_key' } }),
+  ]);
 
-  let apiKey = '';
-  if (provider === 'openai') {
-    const keyRow = await prisma.siteContent.findUnique({ where: { key: 'ai_openai_api_key' } });
-    apiKey = keyRow?.value || process.env.OPENAI_API_KEY || '';
-  } else {
-    const keyRow = await prisma.siteContent.findUnique({ where: { key: 'ai_gemini_api_key' } });
-    apiKey = keyRow?.value || process.env.GEMINI_API_KEY || '';
-  }
+  const preferredProvider: AiProvider =
+    providerRow?.value === 'openai' ? 'openai' : 'gemini';
 
-  return { provider, apiKey };
+  return {
+    preferredProvider,
+    keys: {
+      openai: openaiRow?.value || process.env.OPENAI_API_KEY || '',
+      gemini: geminiRow?.value || process.env.GEMINI_API_KEY || '',
+    },
+  };
 }
 
 export async function generateCampaignAction(prompt: string, storeName: string, storeSlug: string, storeCity: string) {
   try {
-    await requireAuth();
-    const { provider, apiKey } = await getAiConfig();
-    
-    if (!apiKey) {
+    const auth = await requireAuth();
+    const rl = await enforceServerRateLimit({
+      scope: 'ai:generate',
+      identifierSuffix: auth.userId,
+      maxRequests: 20,
+      windowMs: 10 * 60 * 1000,
+      errorMessage: 'تم تجاوز الحد المؤقت لطلبات الذكاء الاصطناعي. يرجى الانتظار قليلاً.',
+    });
+    if (!rl.allowed) {
+      return { success: false, error: rl.error || 'RATE_LIMITED' };
+    }
+
+    const { preferredProvider, keys } = await getAiConfig();
+    if (!keys.gemini && !keys.openai) {
       throw new Error('API_KEY_MISSING');
     }
 
     const systemPrompt = `
       أنت مستشار ذكاء اصطناعي متخصص في كتابة حملات تسويقية وإعلانات جذابة لمتاجر إلكترونية.
       اسم المتجر: ${storeName}
-      رابط المتجر: https://seen.app/store/${storeSlug}
+      رابط المتجر: https://seens.net/store/${storeSlug}
       المدينة المستهدفة: ${storeCity}
 
       المطلوب:
@@ -43,20 +62,32 @@ export async function generateCampaignAction(prompt: string, storeName: string, 
       في نهاية الرسالة أضف رابط المتجر أو عبارة تحث على الشراء (Call to action).
     `;
 
-    if (provider === 'openai') {
-      const openai = new OpenAI({ apiKey });
-      const response = await openai.chat.completions.create({
-        model: 'gpt-4o',
-        messages: [{ role: 'system', content: systemPrompt }],
-      });
-      return { success: true, text: response.choices[0]?.message?.content?.trim() };
-    } else {
-      const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({ model: 'gemini-3.6-flash' });
-      const result = await model.generateContent(systemPrompt);
-      const response = await result.response;
-      return { success: true, text: response.text().trim() };
-    }
+    const { result, usedProvider, failoverUsed } = await measureOperation(
+      'ai:generate_campaign',
+      () =>
+        executeWithAiFailover({
+          preferredProvider,
+          keys,
+          execute: async (activeProvider, apiKey) => {
+            if (activeProvider === 'openai') {
+              const openai = new OpenAI({ apiKey });
+              const response = await openai.chat.completions.create({
+                model: 'gpt-4o',
+                messages: [{ role: 'system', content: systemPrompt }],
+              });
+              return response.choices[0]?.message?.content?.trim() || '';
+            }
+            const genAI = new GoogleGenerativeAI(apiKey);
+            const model = genAI.getGenerativeModel({ model: 'gemini-3.6-flash' });
+            const genRes = await model.generateContent(systemPrompt);
+            const response = await genRes.response;
+            return response.text().trim();
+          },
+        }),
+      { slowThresholdMs: 6000, metadata: { preferredProvider } }
+    );
+
+    return { success: true, text: result, usedProvider, failoverUsed };
   } catch (error: any) {
     console.error('Error generating AI campaign:', error);
     return { success: false, error: error.message === 'API_KEY_MISSING' ? 'MISSING_KEY' : 'FAILED' };
@@ -65,10 +96,20 @@ export async function generateCampaignAction(prompt: string, storeName: string, 
 
 export async function generateAdDesignAction(prompt: string, storeName: string, imageBase64?: string, mimeType?: string) {
   try {
-    await requireAuth();
-    const { provider, apiKey } = await getAiConfig();
-    
-    if (!apiKey) {
+    const auth = await requireAuth();
+    const rl = await enforceServerRateLimit({
+      scope: 'ai:generate',
+      identifierSuffix: auth.userId,
+      maxRequests: 20,
+      windowMs: 10 * 60 * 1000,
+      errorMessage: 'تم تجاوز الحد المؤقت لطلبات الذكاء الاصطناعي. يرجى الانتظار قليلاً.',
+    });
+    if (!rl.allowed) {
+      return { success: false, error: rl.error || 'RATE_LIMITED' };
+    }
+
+    const { preferredProvider, keys } = await getAiConfig();
+    if (!keys.gemini && !keys.openai) {
       throw new Error('API_KEY_MISSING');
     }
 
@@ -95,55 +136,62 @@ export async function generateAdDesignAction(prompt: string, storeName: string, 
       No markdown, no backticks, ONLY pure JSON object.
     `;
 
-    if (provider === 'openai') {
-      const openai = new OpenAI({ apiKey });
-      const messages: any[] = [{ role: 'system', content: systemPrompt }];
-      
-      if (imageBase64 && mimeType) {
-        messages.push({
-          role: 'user',
-          content: [
-            { type: 'text', text: 'Analyze this product image according to the instructions.' },
-            { type: 'image_url', image_url: { url: imageBase64 } }
-          ]
-        });
-      } else {
-        messages.push({ role: 'user', content: 'Generate the data based on my request.' });
-      }
+    const { result, usedProvider, failoverUsed } = await measureOperation(
+      'ai:generate_ad_design',
+      () =>
+        executeWithAiFailover({
+          preferredProvider,
+          keys,
+          execute: async (activeProvider, apiKey) => {
+            if (activeProvider === 'openai') {
+              const openai = new OpenAI({ apiKey });
+              const messages: any[] = [{ role: 'system', content: systemPrompt }];
 
-      const response = await openai.chat.completions.create({
-        model: 'gpt-4o',
-        messages,
-        response_format: { type: 'json_object' }
-      });
-      
-      const parsed = JSON.parse(response.choices[0]?.message?.content || '{}');
-      return { success: true, data: parsed };
-      
-    } else {
-      const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({ model: 'gemini-3.6-flash' });
-      
-      const content: any[] = [systemPrompt];
+              if (imageBase64 && mimeType) {
+                messages.push({
+                  role: 'user',
+                  content: [
+                    { type: 'text', text: 'Analyze this product image according to the instructions.' },
+                    { type: 'image_url', image_url: { url: imageBase64 } },
+                  ],
+                });
+              } else {
+                messages.push({ role: 'user', content: 'Generate the data based on my request.' });
+              }
 
-      if (imageBase64 && mimeType) {
-        content.push({
-          inlineData: {
-            data: imageBase64.split(',')[1] || imageBase64,
-            mimeType
-          }
-        });
-      }
+              const response = await openai.chat.completions.create({
+                model: 'gpt-4o',
+                messages,
+                response_format: { type: 'json_object' },
+              });
 
-      const result = await model.generateContent(content);
-      const response = await result.response;
-      let text = response.text().trim();
-      
-      text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+              return JSON.parse(response.choices[0]?.message?.content || '{}');
+            }
 
-      const parsed = JSON.parse(text);
-      return { success: true, data: parsed };
-    }
+            const genAI = new GoogleGenerativeAI(apiKey);
+            const model = genAI.getGenerativeModel({ model: 'gemini-3.6-flash' });
+
+            const content: any[] = [systemPrompt];
+            if (imageBase64 && mimeType) {
+              content.push({
+                inlineData: {
+                  data: imageBase64.split(',')[1] || imageBase64,
+                  mimeType,
+                },
+              });
+            }
+
+            const genRes = await model.generateContent(content);
+            const response = await genRes.response;
+            let text = response.text().trim();
+            text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+            return JSON.parse(text);
+          },
+        }),
+      { slowThresholdMs: 7000, metadata: { preferredProvider } }
+    );
+
+    return { success: true, data: result, usedProvider, failoverUsed };
   } catch (error: any) {
     console.error('Error generating Ad Design:', error);
     return { success: false, error: error.message === 'API_KEY_MISSING' ? 'MISSING_KEY' : 'FAILED' };
@@ -152,7 +200,18 @@ export async function generateAdDesignAction(prompt: string, storeName: string, 
 
 export async function generateLegalPageAction(storeName: string, category: string, pageType: string) {
   try {
-    await requireAuth();
+    const auth = await requireAuth();
+    const rl = await enforceServerRateLimit({
+      scope: 'ai:generate',
+      identifierSuffix: auth.userId,
+      maxRequests: 20,
+      windowMs: 10 * 60 * 1000,
+      errorMessage: 'تم تجاوز الحد المؤقت لطلبات التوليد. يرجى الانتظار قليلاً.',
+    });
+    if (!rl.allowed) {
+      return { success: false, error: rl.error };
+    }
+
     const titles: Record<string, string> = {
       privacy: 'سياسة الخصوصية',
       terms: 'الشروط والأحكام',
@@ -199,5 +258,3 @@ export async function checkAiAccessAction(storeSlug?: string) {
     return { success: true, allowed: true };
   }
 }
-
-

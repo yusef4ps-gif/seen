@@ -34,6 +34,7 @@ export default function CreateStorePage() {
   const [currentStep, setCurrentStep] = useState<number>(1);
   const [isPendingApproval, setIsPendingApproval] = useState(false);
   const [createdStoreSlug, setCreatedStoreSlug] = useState('');
+  const [createdPlanStatus, setCreatedPlanStatus] = useState<'pending_approval' | 'trial' | 'active'>('pending_approval');
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [platformMode, setPlatformMode] = useState<PlatformOfferingMode>('both');
 
@@ -322,6 +323,7 @@ export default function CreateStorePage() {
       const cleanSlug = slug.toLowerCase().replace(/[^a-z0-9-]/g, '-') || `store-${Math.floor(100 + Math.random() * 900)}`;
 
       finalThemeConfig.storeType = storeType;
+      finalThemeConfig.allowDigitalProducts = storeType === 'SERVICE';
       if (storeType === 'SERVICE' && professionalTitle) {
         finalThemeConfig.professionalTitle = professionalTitle;
       }
@@ -350,6 +352,7 @@ export default function CreateStorePage() {
 
       if (res.success && res.store) {
         setCreatedStoreSlug(res.store.slug || cleanSlug);
+        setCreatedPlanStatus((res.store.planStatus as any) === 'pending_approval' ? 'pending_approval' : 'trial');
         setIsPendingApproval(true);
       } else {
         alert('حدث خطأ أثناء إنشاء المتجر: ' + (res.error || 'حدث خطأ غير معروف'));
@@ -360,6 +363,62 @@ export default function CreateStorePage() {
   if (isPendingApproval) {
     const targetSlug = createdStoreSlug || slug || 'my-store';
     const isService = storeType === 'SERVICE';
+    const isAwaitingApproval = createdPlanStatus === 'pending_approval';
+
+    if (isAwaitingApproval) {
+      return (
+        <div className="min-h-screen bg-slate-100 dark:bg-slateDark-950 flex flex-col items-center justify-center p-6 text-center space-y-6">
+          <div className="w-24 h-24 bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 rounded-full flex items-center justify-center shadow-[0_0_50px_rgba(245,158,11,0.28)] border border-amber-300/60 dark:border-amber-700/60">
+            <Clock className="w-12 h-12 animate-pulse" />
+          </div>
+          <div className="space-y-3 max-w-lg">
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-xs font-black border border-amber-200 dark:border-amber-800">
+              <span>بانتظار مراجعة واعتماد الإدارة</span>
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-black text-slate-800 dark:text-white">
+              {isService ? 'تم استلام طلب إنشاء صفحتك المهنية — قيد المراجعة ⏳' : 'تم استلام طلب إنشاء متجرك — قيد المراجعة ⏳'}
+            </h2>
+            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
+              وصل طلبك بنجاح إلى إدارة منصة سِين للمراجعة والتدقيق الأمني. سيتم تفعيل حسابك وباقتك التجريبية المجانية (14 يوماً) وإشعارك على الرقم المسجل: <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400" dir="ltr">{phone}</span>
+            </p>
+            <div className="p-3.5 rounded-2xl bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slate-800 text-xs space-y-1.5 text-right max-w-md mx-auto">
+              <div className="flex justify-between">
+                <span className="text-slate-500">اسم المنصة:</span>
+                <span className="font-bold text-slate-900 dark:text-white">{storeName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">الرابط المحجوز:</span>
+                <span className="font-mono text-brand-600 dark:text-brand-400" dir="ltr">/store/{targetSlug}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center gap-3 pt-2 w-full max-w-md">
+            <a
+              href={`https://wa.me/967774448016?text=${encodeURIComponent(`مرحباً إدارة منصة سِين، قمت الآن بتقديم طلب إنشاء (${storeName}) بالرابط (/store/${targetSlug}) وأرجو مراجعته وتفعيله.`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full sm:flex-1 py-3.5 px-6 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-2xl shadow-lg shadow-emerald-600/25 transition-all text-sm flex items-center justify-center gap-2"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>تواصل مع الإدارة لتسريع التفعيل 💬</span>
+            </a>
+            <Link
+              href={`/merchant/${targetSlug}`}
+              className="w-full sm:w-auto py-3.5 px-6 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white font-bold rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors text-sm flex items-center justify-center gap-2"
+            >
+              <Clock className="w-4 h-4 text-amber-500" />
+              <span>متابعة حالة الطلب</span>
+            </Link>
+          </div>
+
+          <Link href="/" className="text-xs font-bold text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 pt-2">
+            ← العودة للصفحة الرئيسية
+          </Link>
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-screen bg-slate-100 dark:bg-slateDark-950 flex flex-col items-center justify-center p-6 text-center space-y-6">
         <div className="w-24 h-24 bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 rounded-full flex items-center justify-center shadow-[0_0_50px_rgba(16,185,129,0.3)] animate-bounce">
@@ -660,7 +719,7 @@ export default function CreateStorePage() {
                         <option value="عيادات واستشارات طبية" />
                         <option value="تصميم وبرمجة وتقنية" />
                         <option value="استشارات أعمال ومالية" />
-                        <option value="تدريب وتعليم وتطوير" />
+                        <option value="خدمات تعليمية وأكاديمية" />
                         <option value="خدمات هندسية ومعمارية" />
                         <option value="خدمات عامة وحرفية" />
                       </datalist>

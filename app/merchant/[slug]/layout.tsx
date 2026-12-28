@@ -521,6 +521,114 @@ export default function MerchantLayout({
     );
   }
 
+  // ⛔ Pending Approval / Rejected Store Guard (allow Super Admin inspection only)
+  if ((store.planStatus === 'pending_approval' || store.planStatus === 'rejected') && currentUser?.role !== 'SUPER_ADMIN') {
+    const isRejected = store.planStatus === 'rejected';
+    return (
+      <div className="min-h-screen bg-slate-900 text-white font-sans flex flex-col justify-between relative overflow-hidden select-none">
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden opacity-30">
+          <div className={`absolute top-1/4 right-1/4 w-[500px] h-[500px] rounded-full blur-[100px] animate-pulse ${isRejected ? 'bg-red-600/20' : 'bg-amber-500/20'}`} />
+          <div className="absolute bottom-1/4 left-1/4 w-[500px] h-[500px] rounded-full bg-teal-600/15 blur-[120px]" />
+        </div>
+
+        <header className="relative z-10 max-w-6xl mx-auto w-full p-6 flex items-center justify-between">
+          <BrandLogo size="md" />
+          <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold font-mono border ${
+            isRejected
+              ? 'bg-red-500/10 border-red-500/30 text-red-400'
+              : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+          }`}>
+            <span className={`w-2 h-2 rounded-full animate-ping ${isRejected ? 'bg-red-500' : 'bg-amber-400'}`}></span>
+            <span>{isRejected ? 'الطلب مرفوض (REJECTED)' : 'قيد المراجعة والاعتماد (PENDING)'}</span>
+          </div>
+        </header>
+
+        <main className="relative z-10 max-w-lg w-full mx-auto px-4 py-8">
+          <div className={`bg-slate-800/80 backdrop-blur-2xl rounded-3xl border p-8 sm:p-10 shadow-2xl space-y-6 text-center ${
+            isRejected ? 'border-red-500/30' : 'border-amber-500/30'
+          }`}>
+            <div className={`w-20 h-20 mx-auto rounded-3xl border flex items-center justify-center shadow-xl ${
+              isRejected
+                ? 'bg-red-500/10 border-red-500/30 text-red-400'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+            }`}>
+              <ShieldAlert className="w-10 h-10" />
+            </div>
+
+            <div className="space-y-2">
+              <h1 className="text-2xl font-black text-white tracking-tight">
+                {isRejected ? 'تعذر اعتماد هذا الطلب' : 'طلبك قيد المراجعة الأمنية والاعتماد ⏳'}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                {isRejected
+                  ? 'لم تتم الموافقة على تفعيل هذا الحساب حالياً. يرجى التواصل مع إدارة منصة سِين لمعرفة التفاصيل.'
+                  : 'تم استلام طلب إنشاء منصتك بنجاح، ويخضع حالياً لمراجعة إدارة سِين قبل النشر الفعلي لحماية المستخدمين وجودة المنصة. سيتم تفعيل الباقة التجريبية (14 يوماً) فور الموافقة.'}
+              </p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-900/70 border border-slate-700/80 text-right space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400">اسم المنصة:</span>
+                <span className="font-bold text-white">{store.name}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400">الرابط المحجوز:</span>
+                <span className="font-mono text-slate-300" dir="ltr">/store/{store.slug}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400">الحالة الحالية:</span>
+                <span className={`px-2.5 py-0.5 rounded-md font-bold border text-[11px] ${
+                  isRejected
+                    ? 'bg-red-500/20 text-red-400 border-red-500/30'
+                    : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                }`}>
+                  {isRejected ? 'مرفوض ❌' : 'تحت المراجعة ⏳'}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-2">
+              <a
+                href={`https://wa.me/967774448016?text=${encodeURIComponent(`مرحباً إدارة منصة سِين، لقد قمت بتقديم طلب إنشاء (${store.name}) بالرابط (${store.slug}) وأرجو مراجعته وتفعيله.`)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-black shadow-lg shadow-emerald-600/30 active:scale-95 transition-all flex items-center justify-center gap-2"
+              >
+                <span>تواصل مع الإدارة لتسريع التفعيل عبر واتساب 💬</span>
+              </a>
+
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  onClick={() => window.location.reload()}
+                  className="py-3 px-3 rounded-2xl bg-slate-700/80 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-600 transition-colors flex items-center justify-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>فحص حالة الطلب 🔄</span>
+                </button>
+
+                <button
+                  onClick={async () => {
+                    authEngine.logout();
+                    try { await fetch('/api/logout', { method: 'POST' }); } catch(e) {}
+                    router.push('/seenlogin5xa');
+                  }}
+                  className="py-3 px-3 rounded-2xl bg-red-950/40 hover:bg-red-900/60 text-red-300 text-xs font-bold border border-red-800/60 transition-colors flex items-center justify-center gap-1.5"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>تسجيل الخروج 🚪</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <footer className="relative z-10 max-w-6xl mx-auto w-full p-6 text-center text-xs text-slate-500">
+          منصة سِين للتجارة الإلكترونية © {new Date().getFullYear()}
+        </footer>
+      </div>
+    );
+  }
+
   // ⛔ Suspended / Frozen Store Guard: Block entire dashboard if store is suspended
   if (store.planStatus === 'suspended') {
     return (
@@ -793,31 +901,31 @@ export default function MerchantLayout({
       {/* Always-Visible Sidebar Navigation (Compact Rail on Mobile/Tablet, Full Width on Desktop or Expanded) */}
       <aside 
         aria-label="القائمة الجانبية للتاجر"
-        className={`fixed inset-y-0 right-0 z-50 bg-[#0f2b48] border-l border-slate-700/60 text-slate-100 flex flex-col justify-between transition-all duration-300 translate-x-0 lg:w-72 ${
-          isSidebarOpen ? 'w-72 shadow-2xl' : 'w-[68px]'
+        className={`fixed inset-y-0 right-0 z-50 bg-[#0f2b48] border-l border-slate-700/60 text-slate-100 flex flex-col justify-between transition-all duration-300 translate-x-0 lg:w-80 xl:w-[340px] ${
+          isSidebarOpen ? 'w-80 max-w-[88vw] shadow-2xl' : 'w-[80px]'
         }`}
       >
-        <div className={`${isSidebarOpen ? 'p-4 sm:p-5' : 'px-1.5 py-3 lg:p-5'} flex-1 overflow-y-auto sidebar-scrollbar`}>
+        <div className={`${isSidebarOpen ? 'p-5' : 'px-2 py-4 lg:p-6'} flex-1 overflow-y-auto sidebar-scrollbar`}>
           
           {/* Store Header */}
-          <div className={`flex items-center justify-between pb-3 sm:pb-4 border-b border-slate-700/60 ${isSidebarOpen ? '' : 'flex-col gap-2 lg:flex-row lg:pb-5'}`}>
+          <div className={`flex items-center justify-between pb-4 border-b border-slate-700/60 ${isSidebarOpen ? '' : 'flex-col gap-2 lg:flex-row lg:pb-5'}`}>
             <div className={`flex items-center gap-3 min-w-0 ${isSidebarOpen ? '' : 'flex-col lg:flex-row'}`}>
               {store.logo ? (
                 <img 
                   src={store.logo} 
                   alt={store.name} 
-                  className={`${isSidebarOpen ? 'w-10 h-10' : 'w-9 h-9 lg:w-10 lg:h-10'} rounded-xl object-cover border border-slate-700 bg-white shrink-0`} 
+                  className={`${isSidebarOpen ? 'w-11 h-11' : 'w-10 h-10 lg:w-11 lg:h-11'} rounded-xl object-cover border border-slate-700 bg-white shrink-0`} 
                 />
               ) : (
-                <div className={`${isSidebarOpen ? 'w-10 h-10 text-sm' : 'w-9 h-9 text-xs lg:w-10 lg:h-10 lg:text-sm'} rounded-xl border border-teal-500/40 bg-brand-600 text-white font-black flex items-center justify-center shrink-0`}>
+                <div className={`${isSidebarOpen ? 'w-11 h-11 text-base' : 'w-10 h-10 text-sm lg:w-11 lg:h-11 lg:text-base'} rounded-xl border border-teal-500/40 bg-brand-600 text-white font-black flex items-center justify-center shrink-0`}>
                   {store.name?.charAt(0) || 'م'}
                 </div>
               )}
               <div className={`min-w-0 flex-col ${isSidebarOpen ? 'flex' : 'hidden lg:flex'}`}>
-                <h4 className="text-sm font-bold text-white truncate">
+                <h4 className="text-base font-black text-white truncate">
                   {store.name}
                 </h4>
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium mt-0.5">
+                <div className="flex items-center gap-1.5 text-xs text-slate-400 font-medium mt-0.5">
                   <span className="text-emerald-400 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse"></span> نشط</span>
                   <span>•</span>
                   <span>باقة {store.planTier.toUpperCase()}</span>
@@ -863,7 +971,7 @@ export default function MerchantLayout({
           </div>
 
           {/* Navigation Links */}
-          <nav className={`mt-3 lg:mt-5 ${isSidebarOpen ? 'space-y-1' : 'space-y-1.5 lg:space-y-1'}`}>
+          <nav className={`mt-4 lg:mt-6 ${isSidebarOpen ? 'space-y-1.5' : 'space-y-2 lg:space-y-1.5'}`}>
             {navItems.map((item) => {
               const isActive = item.exact 
                 ? pathname === item.href 
@@ -877,28 +985,28 @@ export default function MerchantLayout({
                   title={item.title}
                   className={`relative flex transition-all ${
                     isSidebarOpen
-                      ? 'items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold'
-                      : 'flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-center lg:flex-row lg:items-center lg:justify-between lg:px-3.5 lg:py-2.5 lg:text-xs lg:text-right'
+                      ? 'items-center justify-between px-4 py-3 rounded-xl text-sm font-bold'
+                      : 'flex-col items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-xl text-center lg:flex-row lg:items-center lg:justify-between lg:px-4 lg:py-3 lg:text-sm lg:text-right'
                   } ${
                     isActive
                       ? 'bg-brand-500 text-white shadow-md shadow-brand-500/25'
                       : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
                   }`}
                 >
-                  <div className={`flex items-center ${isSidebarOpen ? 'gap-2.5' : 'flex-col gap-1 lg:flex-row lg:gap-2.5'} min-w-0 w-full justify-center lg:justify-start`}>
-                    <item.icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                  <div className={`flex items-center ${isSidebarOpen ? 'gap-3' : 'flex-col gap-1 lg:flex-row lg:gap-3'} min-w-0 w-full justify-center lg:justify-start`}>
+                    <item.icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
                     <span className={isSidebarOpen ? 'truncate' : 'hidden lg:inline truncate'}>
                       {item.title}
                     </span>
                     {!isSidebarOpen && (
-                      <span className="lg:hidden text-[9px] font-bold leading-tight truncate max-w-full">
+                      <span className="lg:hidden text-[10px] font-bold leading-tight truncate max-w-full">
                         {item.shortTitle || item.title}
                       </span>
                     )}
                   </div>
 
                   {item.badge && (
-                    <span className={`${isSidebarOpen ? 'inline-flex' : 'hidden lg:inline-flex'} text-[9px] px-1.5 py-0.5 rounded-full font-black shrink-0 ${
+                    <span className={`${isSidebarOpen ? 'inline-flex' : 'hidden lg:inline-flex'} text-[10px] px-2 py-0.5 rounded-full font-black shrink-0 ${
                       isActive 
                         ? 'bg-white/20 text-white' 
                         : 'bg-accent/20 text-accent border border-accent/30'
@@ -908,7 +1016,7 @@ export default function MerchantLayout({
                   )}
 
                   {!isSidebarOpen && (item as any).shortBadge && (
-                    <span className="lg:hidden absolute top-1 left-1 min-w-[14px] h-[14px] px-1 rounded-full bg-red-500 text-white text-[8px] font-black flex items-center justify-center shadow-xs">
+                    <span className="lg:hidden absolute top-1 left-1 min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white text-[9px] font-black flex items-center justify-center shadow-xs">
                       {(item as any).shortBadge}
                     </span>
                   )}
@@ -920,7 +1028,7 @@ export default function MerchantLayout({
         </div>
 
         {/* Sidebar Footer */}
-        <div className={`${isSidebarOpen ? 'p-3' : 'p-1.5 lg:p-3'} border-t border-slate-700/60 bg-[#091a2c]`}>
+        <div className={`${isSidebarOpen ? 'p-4' : 'p-2 lg:p-4'} border-t border-slate-700/60 bg-[#091a2c]`}>
           <button
             onClick={async () => {
               authEngine.logout();
@@ -929,10 +1037,10 @@ export default function MerchantLayout({
             }}
             title="تسجيل الخروج"
             className={`w-full flex items-center justify-center rounded-xl font-black text-white bg-red-700 hover:bg-red-800 active:scale-98 border border-red-600/80 transition-all shadow-md ${
-              isSidebarOpen ? 'gap-2 py-2.5 px-3 text-xs' : 'flex-col gap-0.5 py-2 px-1 text-[9px] lg:flex-row lg:gap-2 lg:py-2.5 lg:px-3 lg:text-xs'
+              isSidebarOpen ? 'gap-2.5 py-3 px-4 text-sm' : 'flex-col gap-1 py-2.5 px-1.5 text-[10px] lg:flex-row lg:gap-2.5 lg:py-3 lg:px-4 lg:text-sm'
             }`}
           >
-            <LogOut className="w-4 h-4 text-white shrink-0" />
+            <LogOut className="w-5 h-5 text-white shrink-0" />
             <span className={isSidebarOpen ? 'inline' : 'hidden lg:inline'}>تسجيل الخروج</span>
             {!isSidebarOpen && <span className="lg:hidden">خروج</span>}
           </button>
@@ -940,7 +1048,7 @@ export default function MerchantLayout({
       </aside>
 
       {/* Main Content Area (Always offset to keep Sidebar permanently visible) */}
-      <div className="flex-1 flex flex-col mr-[68px] lg:mr-72 min-w-0">
+      <div className="flex-1 flex flex-col mr-[80px] lg:mr-80 xl:mr-[340px] min-w-0">
         
         {/* Merchant Top Header Bar */}
         <header className="sticky top-0 z-30 bg-white/90 dark:bg-slateDark-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-8 py-2.5 sm:py-3 flex items-center justify-between gap-2">

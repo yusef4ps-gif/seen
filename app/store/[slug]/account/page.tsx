@@ -223,6 +223,7 @@ export default function CustomerAccountPage() {
   const isServiceStore = React.useMemo(() => {
     return Boolean(
       parsedThemeConfig?.storeType === 'SERVICE' ||
+        parsedThemeConfig?.storeType === 'DIGITAL' ||
         parsedThemeConfig?.presetId === 'service-expert' ||
         (store?.category &&
           (store.category.includes('استشارات') ||
@@ -502,6 +503,18 @@ export default function CustomerAccountPage() {
   const providerTitle = parsedThemeConfig?.professionalTitle || store.category || '';
   const providerBio = parsedThemeConfig?.providerBio || store.description || '';
 
+  const showConsultationsTab = isServiceStore || consultationItems.length > 0;
+  const showLibraryTab = isServiceStore || digitalItems.length > 0;
+
+  React.useEffect(() => {
+    if (!store) return;
+    if (activeTab === 'library' && !showLibraryTab) {
+      setActiveTab('orders');
+    } else if (activeTab === 'consultations' && !showConsultationsTab) {
+      setActiveTab('orders');
+    }
+  }, [store, activeTab, showLibraryTab, showConsultationsTab]);
+
   const navItems: Array<{
     id: PortalTab;
     label: string;
@@ -509,8 +522,12 @@ export default function CustomerAccountPage() {
     badge?: number;
   }> = [
     { id: 'overview', label: 'لوحة التحكم', icon: LayoutDashboard },
-    { id: 'consultations', label: isServiceStore ? 'استشاراتي وحجوزاتي' : 'خدماتي وحجوزاتي', icon: CalendarCheck, badge: consultationItems.length || undefined },
-    { id: 'library', label: 'ملفاتي الرقمية', icon: FolderDown, badge: digitalItems.length || undefined },
+    ...(showConsultationsTab
+      ? [{ id: 'consultations' as PortalTab, label: isServiceStore ? 'استشاراتي وحجوزاتي' : 'خدماتي وحجوزاتي', icon: CalendarCheck, badge: consultationItems.length || undefined }]
+      : []),
+    ...(showLibraryTab
+      ? [{ id: 'library' as PortalTab, label: 'ملفاتي الرقمية', icon: FolderDown, badge: digitalItems.length || undefined }]
+      : []),
     { id: 'orders', label: 'طلباتي', icon: ShoppingBag, badge: orders.length || undefined },
     { id: 'messages', label: 'الرسائل والتواصل', icon: MessageSquare, badge: unreadMessagesCount || undefined },
     { id: 'settings', label: 'الملف الشخصي', icon: UserCog },
@@ -589,7 +606,7 @@ export default function CustomerAccountPage() {
         </div>
 
         {/* Navigation Links */}
-        <nav className="space-y-1">
+        <nav className="space-y-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -598,7 +615,7 @@ export default function CustomerAccountPage() {
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectTab(item.id)}
-                className="w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all text-right"
+                className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all text-right"
                 style={
                   isActive
                     ? {
@@ -611,8 +628,8 @@ export default function CustomerAccountPage() {
                       }
                 }
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon className="w-4 h-4 shrink-0" />
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="w-5 h-5 shrink-0" />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.badge !== undefined && item.badge > 0 && (
@@ -667,7 +684,7 @@ export default function CustomerAccountPage() {
     >
       {/* Desktop Sticky Right Sidebar */}
       <aside
-        className="hidden lg:block w-64 xl:w-72 shrink-0 border-l sticky top-0 h-screen overflow-y-auto"
+        className="hidden lg:block w-72 xl:w-80 shrink-0 border-l sticky top-0 h-screen overflow-y-auto"
         style={{ backgroundColor: palette.surface, borderColor: palette.border }}
       >
         {renderSidebarContent()}
@@ -681,7 +698,7 @@ export default function CustomerAccountPage() {
             onClick={() => setIsMobileSidebarOpen(false)}
           />
           <aside
-            className="relative w-72 max-w-[85vw] h-full overflow-y-auto border-l shadow-2xl z-10"
+            className="relative w-80 max-w-[88vw] h-full overflow-y-auto border-l shadow-2xl z-10"
             style={{ backgroundColor: palette.surface, borderColor: palette.border }}
           >
             {renderSidebarContent()}
@@ -784,44 +801,66 @@ export default function CustomerAccountPage() {
                   <div>
                     <h2 className="text-lg sm:text-xl font-black">مرحباً {customer.name} 👋</h2>
                     <p className="text-xs mt-1" style={{ color: palette.textMuted }}>
-                      من هنا يمكنك إدارة ملفاتك الرقمية، متابعة حجوزاتك وطلباتك، وتحديث بيانات ملفك الشخصي.
+                      {showLibraryTab || isServiceStore
+                        ? 'من هنا يمكنك إدارة ملفاتك الرقمية، متابعة حجوزاتك وطلباتك، وتحديث بيانات ملفك الشخصي.'
+                        : 'من هنا يمكنك متابعة طلباتك ومشترياتك، التواصل مع إدارة المتجر، وتحديث بيانات ملفك الشخصي.'}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectTab('library')}
-                    className="px-4 py-2.5 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-opacity hover:opacity-95"
-                    style={{ backgroundColor: primaryColor }}
-                  >
-                    <FolderDown className="w-4 h-4" />
-                    <span>ملفاتي الرقمية ({digitalItems.length})</span>
-                  </button>
+                  {showLibraryTab ? (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab('library')}
+                      className="px-4 py-2.5 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-opacity hover:opacity-95"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      <FolderDown className="w-4 h-4" />
+                      <span>ملفاتي الرقمية ({digitalItems.length})</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab('orders')}
+                      className="px-4 py-2.5 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-opacity hover:opacity-95"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      <ShoppingBag className="w-4 h-4" />
+                      <span>طلباتي ({orders.length})</span>
+                    </button>
+                  )}
                   <Link
                     href={`/store/${slug}`}
                     className="px-4 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-opacity hover:opacity-80"
                     style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>تصفح المنصة</span>
+                    <span>{isServiceStore ? 'تصفح المنصة' : 'تصفح المتجر'}</span>
                   </Link>
                 </div>
               </div>
 
               {/* Quick Summary Stat Cards */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                {[
-                  { tab: 'library' as PortalTab, label: 'ملفاتي الرقمية', count: digitalItems.length, icon: FolderDown, accent: '#10b981' },
-                  { tab: 'consultations' as PortalTab, label: 'استشاراتي وحجوزاتي', count: consultationItems.length, icon: CalendarCheck, accent: primaryColor },
-                  { tab: 'orders' as PortalTab, label: 'إجمالي طلباتي', count: orders.length, icon: ShoppingBag, accent: '#3b82f6' },
-                  { tab: 'messages' as PortalTab, label: 'الرسائل والتواصل', count: messages.length, icon: MessageSquare, accent: '#f59e0b' },
-                ].map((stat) => {
+                {(isServiceStore || showLibraryTab || showConsultationsTab
+                  ? [
+                      ...(showLibraryTab ? [{ tab: 'library' as PortalTab, label: 'ملفاتي الرقمية', count: digitalItems.length, icon: FolderDown, accent: '#10b981' }] : []),
+                      ...(showConsultationsTab ? [{ tab: 'consultations' as PortalTab, label: 'استشاراتي وحجوزاتي', count: consultationItems.length, icon: CalendarCheck, accent: primaryColor }] : []),
+                      { tab: 'orders' as PortalTab, label: 'إجمالي طلباتي', count: orders.length, icon: ShoppingBag, accent: '#3b82f6' },
+                      { tab: 'messages' as PortalTab, label: 'الرسائل والتواصل', count: messages.length, icon: MessageSquare, accent: '#f59e0b' },
+                    ]
+                  : [
+                      { tab: 'orders' as PortalTab, label: 'إجمالي طلباتي', count: orders.length, icon: ShoppingBag, accent: primaryColor },
+                      { tab: 'orders' as PortalTab, label: 'قيد التجهيز والشحن', count: orders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled').length, icon: Package, accent: '#3b82f6' },
+                      { tab: 'orders' as PortalTab, label: 'الطلبات المكتملة', count: orders.filter((o) => o.status === 'delivered').length, icon: CheckCircle2, accent: '#10b981' },
+                      { tab: 'messages' as PortalTab, label: 'الرسائل والتواصل', count: messages.length, icon: MessageSquare, accent: '#f59e0b' },
+                    ]
+                ).map((stat, idx) => {
                   const StatIcon = stat.icon;
                   return (
                     <button
-                      key={stat.tab}
+                      key={`${stat.tab}-${idx}`}
                       type="button"
                       onClick={() => handleSelectTab(stat.tab)}
                       className="rounded-2xl p-4 sm:p-5 border text-right transition-all hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between gap-3"
@@ -844,7 +883,8 @@ export default function CustomerAccountPage() {
                 })}
               </div>
 
-              {/* Latest Unlocked Files Quick Preview */}
+              {/* Latest Unlocked Files or Recent Store Orders Preview */}
+              {showLibraryTab ? (
               <div
                 className="rounded-3xl p-5 sm:p-6 border space-y-4"
                 style={{ backgroundColor: palette.surface, borderColor: palette.border }}
@@ -919,6 +959,81 @@ export default function CustomerAccountPage() {
                   </div>
                 )}
               </div>
+              ) : (
+              <div
+                className="rounded-3xl p-5 sm:p-6 border space-y-4"
+                style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="font-black text-sm sm:text-base flex items-center gap-2">
+                    <ShoppingBag className="w-4 h-4" style={{ color: primaryColor }} />
+                    <span>أحدث طلباتي</span>
+                  </h3>
+                  {orders.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab('orders')}
+                      className="text-xs font-bold hover:underline"
+                      style={{ color: primaryColor }}
+                    >
+                      عرض جميع الطلبات ←
+                    </button>
+                  )}
+                </div>
+
+                {orders.length === 0 ? (
+                  <div
+                    className="rounded-2xl p-6 border border-dashed text-center space-y-2"
+                    style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                  >
+                    <p className="text-xs font-bold">لا توجد طلبات مسجلة في حسابك بعد</p>
+                    <Link href={`/store/${slug}`} className="inline-block text-xs font-bold hover:underline" style={{ color: primaryColor }}>
+                      تصفح منتجات المتجر والطلب الآن ←
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {orders.slice(0, 3).map((o) => {
+                      const statusBadge = getOrderStatusBadge(o.status);
+                      const convertedTotal = convertCurrency(o.total, store.baseCurrency, activeCurrency);
+                      return (
+                        <div
+                          key={o.id}
+                          className="rounded-2xl border p-3.5 flex flex-col justify-between gap-3"
+                          style={{ borderColor: palette.border, backgroundColor: palette.surfaceAlt }}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-black text-xs font-mono truncate">
+                                {o.orderNumber?.startsWith('#') ? o.orderNumber : `#${o.orderNumber}`}
+                              </div>
+                              <div className="text-[10px] mt-0.5" style={{ color: palette.textMuted }}>
+                                {new Date(o.createdAt).toLocaleDateString('ar-EG')}
+                              </div>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${statusBadge.className}`}>
+                              {statusBadge.label}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between pt-2 border-t text-xs" style={{ borderColor: palette.border }}>
+                            <span className="font-black" style={{ color: primaryColor }}>
+                              {Number(o.total) === 0 ? 'مجاني' : formatCurrency(convertedTotal, activeCurrency)}
+                            </span>
+                            <Link
+                              href={`/store/${slug}/track/${o.id}`}
+                              className="px-3 py-1.5 rounded-xl border text-[11px] font-bold hover:opacity-80"
+                              style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+                            >
+                              تتبع الطلب
+                            </Link>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              )}
             </div>
           )}
 
@@ -935,7 +1050,7 @@ export default function CustomerAccountPage() {
                     <span>ملفاتي الرقمية</span>
                   </h2>
                   <p className="text-xs mt-1" style={{ color: palette.textMuted }}>
-                    المنتجات الرقمية والكتب والحقائب التدريبية التي حصلت عليها. افتح أي منتج لاستعراض وتحميل ملفاته.
+                    المنتجات الرقمية والكتب والمستندات التي حصلت عليها. افتح أي منتج لاستعراض وتحميل ملفاته.
                   </p>
                 </div>
                 <span
@@ -1235,7 +1350,7 @@ export default function CustomerAccountPage() {
                       </div>
                     </div>
                     {providerBio && (
-                      <p className="text-xs leading-relaxed line-clamp-4" style={{ color: palette.textMuted }}>
+                      <p className="w-full text-xs leading-relaxed whitespace-pre-line line-clamp-5" style={{ color: palette.textMuted }}>
                         {providerBio}
                       </p>
                     )}
@@ -1284,7 +1399,7 @@ export default function CustomerAccountPage() {
                   <Briefcase className="w-12 h-12 mx-auto opacity-30" style={{ color: primaryColor }} />
                   <p className="font-bold text-base">لا توجد استشارات أو حجوزات بعد</p>
                   <p className="text-xs max-w-sm mx-auto" style={{ color: palette.textMuted }}>
-                    تظهر هنا جميع الاستشارات والجلسات التدريبية والخدمات المهنية فور حجزها من المنصة.
+                    تظهر هنا جميع الاستشارات والخدمات المهنية فور حجزها من المنصة.
                   </p>
                   <Link
                     href={`/store/${slug}`}
@@ -1417,7 +1532,7 @@ export default function CustomerAccountPage() {
                     className="inline-block text-xs font-bold hover:underline"
                     style={{ color: primaryColor }}
                   >
-                    استعراض المنتجات والخدمات المتاحة ←
+                    {isServiceStore ? 'استعراض الخدمات المتاحة ←' : 'تصفح منتجات المتجر ←'}
                   </Link>
                 </div>
               ) : (
@@ -1427,7 +1542,7 @@ export default function CustomerAccountPage() {
                     <table className="w-full text-right text-xs">
                       <thead style={{ backgroundColor: palette.surfaceAlt, color: palette.textMuted }}>
                         <tr className="border-b" style={{ borderColor: palette.border }}>
-                          <th className="py-3.5 px-4 font-bold">المنتج / الخدمة</th>
+                          <th className="py-3.5 px-4 font-bold">{isServiceStore ? 'الخدمة / الاستشارة' : 'المنتج'}</th>
                           <th className="py-3.5 px-4 font-bold">النوع</th>
                           <th className="py-3.5 px-4 font-bold">تاريخ الشراء</th>
                           <th className="py-3.5 px-4 font-bold">السعر</th>
@@ -1579,7 +1694,7 @@ export default function CustomerAccountPage() {
                     <span>الرسائل والتواصل مع {store.name}</span>
                   </h2>
                   <p className="text-xs mt-0.5" style={{ color: palette.textMuted }}>
-                    رسائلك المباشرة مع إدارة المنصة ومقدم الخدمة داخل حسابك
+                    {isServiceStore ? 'رسائلك المباشرة مع إدارة المنصة ومقدم الخدمة داخل حسابك' : 'رسائلك المباشرة مع إدارة المتجر لمتابعة طلباتك واستفساراتك'}
                   </p>
                 </div>
                 <span
@@ -1670,7 +1785,7 @@ export default function CustomerAccountPage() {
                 <div>
                   <h2 className="font-black text-base sm:text-lg">المعلومات الشخصية</h2>
                   <p className="text-xs mt-0.5" style={{ color: palette.textMuted }}>
-                    بياناتك الأساسية في المنصة، وتظهر في فواتيرك وطلباتك.
+                    {isServiceStore ? 'بياناتك الأساسية في المنصة، وتظهر في فواتيرك وطلباتك.' : 'بياناتك الأساسية في المتجر، وتظهر في فواتيرك وطلباتك.'}
                   </p>
                 </div>
 

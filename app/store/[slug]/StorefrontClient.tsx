@@ -623,6 +623,8 @@ export default function CustomerStorefrontPage({
   const [authPromptNote, setAuthPromptNote] = useState<string | undefined>(undefined);
   const [pendingFreeDownloadProduct, setPendingFreeDownloadProduct] = useState<Product | null>(null);
   const [pendingCheckoutAfterAuth, setPendingCheckoutAfterAuth] = useState(false);
+  const checkoutIdempotencyRef = React.useRef<string>('');
+  const freeClaimIdempotencyMapRef = React.useRef<Record<string, string>>({});
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isCustomRequestModalOpen, setIsCustomRequestModalOpen] = useState(false);
 
@@ -1051,46 +1053,56 @@ export default function CustomerStorefrontPage({
     );
   }
 
-  // ⛔ Suspended Store Guard: If store is suspended, block storefront and show notice
-  if (store.planStatus === 'suspended') {
+  // ⛔ Pending / Rejected / Suspended Store Guard: Block public storefront and show status notice
+  if (store.planStatus === 'suspended' || store.planStatus === 'pending_approval' || store.planStatus === 'rejected') {
+    const isPending = store.planStatus === 'pending_approval';
+    const isRejected = store.planStatus === 'rejected';
     return (
       <div className="min-h-screen bg-slate-900 text-white font-sans flex items-center justify-center p-4 sm:p-6 text-center select-none relative overflow-hidden">
         {/* Ambient Glow */}
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden opacity-30">
-          <div className="absolute top-1/4 right-1/4 w-[500px] h-[500px] rounded-full bg-red-600/20 blur-[100px] animate-pulse" />
+          <div className={`absolute top-1/4 right-1/4 w-[500px] h-[500px] rounded-full blur-[100px] animate-pulse ${isPending ? 'bg-amber-500/20' : 'bg-red-600/20'}`} />
         </div>
 
-        <div className="relative z-10 max-w-md w-full bg-slate-800/90 backdrop-blur-2xl rounded-3xl p-8 sm:p-10 border border-red-500/30 shadow-2xl space-y-6">
-          <div className="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 mx-auto flex items-center justify-center shadow-lg shadow-red-500/10">
-            <Lock className="w-8 h-8" />
+        <div className={`relative z-10 max-w-md w-full bg-slate-800/90 backdrop-blur-2xl rounded-3xl p-8 sm:p-10 border shadow-2xl space-y-6 ${isPending ? 'border-amber-500/30' : 'border-red-500/30'}`}>
+          <div className={`w-16 h-16 rounded-2xl border mx-auto flex items-center justify-center shadow-lg ${isPending ? 'bg-amber-500/10 border-amber-500/20 text-amber-400 shadow-amber-500/10' : 'bg-red-500/10 border-red-500/20 text-red-400 shadow-red-500/10'}`}>
+            {isPending ? <Clock className="w-8 h-8" /> : <Lock className="w-8 h-8" />}
           </div>
 
           <div className="space-y-2">
-            <h1 className="text-xl sm:text-2xl font-black text-white">المتجر مغلق مؤقتاً</h1>
+            <h1 className="text-xl sm:text-2xl font-black text-white">
+              {isPending ? 'المنصة قيد المراجعة والتفعيل ⏳' : isRejected ? 'المنصة غير متاحة حالياً' : 'المتجر مغلق مؤقتاً'}
+            </h1>
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              تم تعليق متجر ({store.name}) مؤقتاً من قبل إدارة منصة سِين. يرجى مراجعة إدارة المنصة لإعادة التفعيل.
+              {isPending
+                ? `يخضع حساب (${store.name}) حالياً للمراجعة الأمنية والإدارية من قِبل منصة سِين وسيتم فتحه للزوار فور الاعتماد.`
+                : isRejected
+                ? `تعذر إتاحة (${store.name}) حالياً. يرجى مراجعة إدارة منصة سِين.`
+                : `تم تعليق متجر (${store.name}) مؤقتاً من قبل إدارة منصة سِين. يرجى مراجعة إدارة المنصة لإعادة التفعيل.`}
             </p>
           </div>
 
           <div className="p-3.5 rounded-2xl bg-slate-900/60 border border-slate-700/60 text-right text-xs space-y-1.5">
             <div className="flex justify-between">
-              <span className="text-slate-400">اسم المتجر:</span>
+              <span className="text-slate-400">اسم المنصة:</span>
               <span className="font-bold text-white">{store.name}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">الحالة:</span>
-              <span className="text-red-400 font-bold">معلق مؤقتاً 🔒</span>
+              <span className={`${isPending ? 'text-amber-300' : 'text-red-400'} font-bold`}>
+                {isPending ? 'تحت المراجعة ⏳' : isRejected ? 'غير معتمد ❌' : 'معلق مؤقتاً 🔒'}
+              </span>
             </div>
           </div>
 
           <div className="pt-2 flex flex-col gap-3">
             <a
-              href={`https://wa.me/967774448016?text=${encodeURIComponent(`مرحباً إدارة منصة سِين، بخصوص متجر ${store.name} المعلق، أود الاستفسار عن حالة المتجر.`)}`}
+              href={`https://wa.me/967774448016?text=${encodeURIComponent(`مرحباً إدارة منصة سِين، بخصوص (${store.name})، أود الاستفسار عن حالة التفعيل.`)}`}
               target="_blank"
               rel="noopener noreferrer"
               className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold transition-all shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2"
             >
-              تواصل مع مالك المنصة 💬
+              تواصل مع إدارة المنصة 💬
             </a>
             <Link
               href="/"
@@ -1268,7 +1280,12 @@ export default function CustomerStorefrontPage({
   }
 
   const selectedShipping = isServiceStore ? null : store.shippingMethods.find(m => m.isActive && (deliveryType === 'pickup' ? m.isPickup : !m.isPickup));
-  let shippingCostConverted = isServiceStore ? 0 : (deliveryType === 'pickup' ? 0 : (selectedShipping?.cost || 3000));
+  const rawShippingCost = selectedShipping ? Number(selectedShipping.cost) || 0 : 0;
+  const shippingSourceCurrency = (selectedShipping?.currency || store.baseCurrency || 'YER_ADEN') as CurrencyCode;
+  let shippingCostConverted =
+    isServiceStore || deliveryType === 'pickup' || rawShippingCost <= 0
+      ? 0
+      : convertCurrency(rawShippingCost, shippingSourceCurrency, activeCurrency, store.customRates);
   
   if (appliedCoupon?.type === 'shipping') {
     shippingCostConverted = 0;
@@ -1298,6 +1315,11 @@ export default function CustomerStorefrontPage({
     setCouponError('');
   };
 
+  const generateCheckoutIdempotencyKey = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `idk_${crypto.randomUUID()}`
+      : `idk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
   const executeFreeDigitalClaim = async (prod: Product, cust: any) => {
     if (!store || !prod?.digitalFileUrl || isSubmittingOrder) return;
     setIsSubmittingOrder(true);
@@ -1306,6 +1328,10 @@ export default function CustomerStorefrontPage({
       if (typeof window !== 'undefined' && prod.digitalFileUrl.startsWith('/')) {
         fetch(prod.digitalFileUrl, { cache: 'force-cache' }).catch(() => null);
       }
+      if (!freeClaimIdempotencyMapRef.current[prod.id]) {
+        freeClaimIdempotencyMapRef.current[prod.id] = generateCheckoutIdempotencyKey();
+      }
+      const claimIdempotencyKey = freeClaimIdempotencyMapRef.current[prod.id];
       const claimedItem: OrderItem = {
         productId: prod.id,
         productName: prod.name,
@@ -1317,14 +1343,13 @@ export default function CustomerStorefrontPage({
         digitalFileName: prod.digitalFileName,
         digitalFileAccess: 'instant',
       };
-      const orderId = `ord_${Date.now()}`;
       const orderNumber = `#${Math.floor(1000 + Math.random() * 9000)}`;
       const finalName = cust?.name || customerName || 'عميل المتجر';
       const finalPhone = cust?.phone || customerPhone || 'غير مسجل';
       const finalEmail = cust?.email || customerEmail || undefined;
 
       const result = await createOrderAction({
-        id: orderId,
+        idempotencyKey: claimIdempotencyKey,
         orderNumber,
         storeId: store.id,
         customerId: cust?.customerId || null,
@@ -1346,6 +1371,7 @@ export default function CustomerStorefrontPage({
       });
 
       if (result.success) {
+        delete freeClaimIdempotencyMapRef.current[prod.id];
         const newOrder = result.order;
         const whatsAppMessage = generateWhatsAppOrderMessage({
           storeName: store.name,
@@ -1405,13 +1431,18 @@ export default function CustomerStorefrontPage({
 
   // Checkout submission (reusable both from form submit and post-auth auto-submit)
   const submitOrderWithCustomer = async (customerOverride?: any) => {
-    if (!store) return;
+    if (!store || isSubmittingOrder) return;
     const activeCustomer = customerOverride || currentCustomer;
     if (!activeCustomer) {
       setPendingCheckoutAfterAuth(true);
       setPendingFreeDownloadProduct(null);
       setAuthPromptMode('register');
-      setAuthPromptNote('سجّل دخولك أو أنشئ حساباً مجانياً لإتمام الطلب والحصول على ملفاتك فوراً 📥');
+      const hasDigitalInCart = cart.some((it) => Boolean(it.digitalFileUrl));
+      setAuthPromptNote(
+        isServiceStore || hasDigitalInCart
+          ? 'سجّل دخولك أو أنشئ حساباً مجانياً لإتمام الطلب والحصول على ملفاتك فوراً 📥'
+          : 'سجّل دخولك أو أنشئ حساباً مجانياً لإتمام طلبك ومتابعته من حسابك 🛍️'
+      );
       setIsAuthModalOpen(true);
       toast('يرجى تسجيل الدخول أو إنشاء حساب لإتمام الطلب', { icon: '🔐' });
       return;
@@ -1435,114 +1466,120 @@ export default function CustomerStorefrontPage({
     }
 
     setIsSubmittingOrder(true);
+    try {
+      if (!checkoutIdempotencyRef.current) {
+        checkoutIdempotencyRef.current = generateCheckoutIdempotencyKey();
+      }
+      const orderIdempotencyKey = checkoutIdempotencyRef.current;
+      const orderNumber = `#${Math.floor(1000 + Math.random() * 9000)}`;
+      const safePhone = finalPhone || 'غير مسجل';
 
-    const orderId = `ord_${Date.now()}`;
-    const orderNumber = `#${Math.floor(1000 + Math.random() * 9000)}`;
-    const safePhone = finalPhone || 'غير مسجل';
-
-    const result = await createOrderAction({
-      id: orderId,
-      orderNumber,
-      storeId: store.id,
-      customerId: activeCustomer?.customerId || null,
-      customerName: finalName,
-      customerPhone: safePhone,
-      customerEmail: finalEmail || undefined,
-      city: isServiceStore ? 'خدمة واستشارة مهنية' : (city || store.city),
-      address: isServiceStore ? 'تقديم واستلام الخدمة مباشرة' : (deliveryType === 'pickup' ? 'استلام من الفرع' : address),
-      deliveryType,
-      items: cart,
-      subtotal: cartSubtotalConverted,
-      shippingCost: shippingCostConverted,
-      discount: discountConverted,
-      total: cartTotalConverted,
-      currency: activeCurrency,
-      paymentMethod: cartTotalConverted <= 0 ? 'free' : selectedPayment,
-      paymentProofUrl: cartTotalConverted <= 0 ? undefined : (paymentProofUrl || undefined),
-      paymentProofStatus: cartTotalConverted <= 0 ? undefined : (paymentProofUrl ? 'unverified' : undefined),
-      status: (cartTotalConverted <= 0 || selectedPayment === 'cod') ? 'new' : 'pending_payment',
-      notes,
-      couponCode: appliedCoupon?.code || undefined,
-    });
-
-    if (result.success) {
-      const newOrder = result.order;
-
-      // Register or update customer in CRM
-      import('@/lib/auth-engine').then(({ authEngine }) => {
-        const custRes = authEngine.registerCustomer({
-          name: finalName,
-          phone: safePhone,
-          email: finalEmail,
-          storeId: store.id,
-          storeSlug: store.slug,
-          storeName: store.name,
-        });
-        if (custRes.session?.user) {
-          const user = custRes.session.user;
-          authEngine.updateUser(user.id, {
-            ordersCount: (user.ordersCount || 0) + 1,
-            totalSpent: (user.totalSpent || 0) + cartTotalConverted
-          });
-        }
-      });
-      // Prepare items list for WhatsApp formatting
-      const formattedItems = cart.map((i) => ({
-        name: i.variantName ? `${i.productName} (${i.variantName})` : i.productName,
-        quantity: i.quantity,
-        priceFormatted: formatCurrency(getConvertedPrice(i.price * i.quantity), activeCurrency),
-      }));
-
-      const activeAccount = store.paymentAccounts.find(a => a.type === selectedPayment);
-      const paymentName = activeAccount?.name || (selectedPayment === 'cod' ? 'الدفع عند الاستلام (COD)' : selectedPayment);
-
-      // Build WhatsApp order message for the store owner
-      const whatsAppMessage = generateWhatsAppOrderMessage({
-        storeName: store.name,
-        orderNumber: newOrder?.orderNumber || '---',
+      const result = await createOrderAction({
+        idempotencyKey: orderIdempotencyKey,
+        orderNumber,
+        storeId: store.id,
+        customerId: activeCustomer?.customerId || null,
         customerName: finalName,
         customerPhone: safePhone,
-        items: formattedItems,
-        totalFormatted: formatCurrency(cartTotalConverted, activeCurrency),
-        discountFormatted: appliedCoupon && discountConverted > 0 ? formatCurrency(discountConverted, activeCurrency) : undefined,
-        paymentMethodName: paymentName,
-        city: isServiceStore ? 'خدمة واستشارة مهنية' : (city || store.city || 'اليمن'),
+        customerEmail: finalEmail || undefined,
+        city: isServiceStore ? 'خدمة واستشارة مهنية' : (city || store.city),
         address: isServiceStore ? 'تقديم واستلام الخدمة مباشرة' : (deliveryType === 'pickup' ? 'استلام من الفرع' : address),
+        deliveryType,
+        items: cart,
+        subtotal: cartSubtotalConverted,
+        shippingCost: shippingCostConverted,
+        discount: discountConverted,
+        total: cartTotalConverted,
+        currency: activeCurrency,
+        paymentMethod: cartTotalConverted <= 0 ? 'free' : selectedPayment,
+        paymentProofUrl: cartTotalConverted <= 0 ? undefined : (paymentProofUrl || undefined),
+        paymentProofStatus: cartTotalConverted <= 0 ? undefined : (paymentProofUrl ? 'unverified' : undefined),
+        status: (cartTotalConverted <= 0 || selectedPayment === 'cod') ? 'new' : 'pending_payment',
         notes,
-        paymentProofUrl: paymentProofUrl || undefined,
+        couponCode: appliedCoupon?.code || undefined,
       });
 
-      const waUrl = formatWhatsAppUrl(
-        store.whatsapp || store.phone,
-        store.name,
-        whatsAppMessage
-      );
+      if (result.success) {
+        checkoutIdempotencyRef.current = '';
+        const newOrder = result.order;
 
-      // For paid/manual orders open WhatsApp directly; for free digital files keep customer focused on download button
-      if (waUrl && typeof window !== 'undefined' && !isFreeDigitalOnly) {
-        try {
-          window.open(waUrl, '_blank');
-        } catch (e) {
-          console.error('Failed to auto-open WhatsApp:', e);
-        }
-      }
-
-      const orderedItems = [...cart];
-      setCart([]);
-      setIsCheckoutOpen(false);
-      setIsSubmittingOrder(false);
-      if (newOrder) {
-        setCustomerOrders((prev) => {
-          if (prev.some((o) => o?.id === newOrder.id)) return prev;
-          return [newOrder, ...prev];
+        // Register or update customer in CRM
+        import('@/lib/auth-engine').then(({ authEngine }) => {
+          const custRes = authEngine.registerCustomer({
+            name: finalName,
+            phone: safePhone,
+            email: finalEmail,
+            storeId: store.id,
+            storeSlug: store.slug,
+            storeName: store.name,
+          });
+          if (custRes.session?.user) {
+            const user = custRes.session.user;
+            authEngine.updateUser(user.id, {
+              ordersCount: (user.ordersCount || 0) + 1,
+              totalSpent: (user.totalSpent || 0) + cartTotalConverted
+            });
+          }
         });
-      }
+        // Prepare items list for WhatsApp formatting
+        const formattedItems = cart.map((i) => ({
+          name: i.variantName ? `${i.productName} (${i.variantName})` : i.productName,
+          quantity: i.quantity,
+          priceFormatted: formatCurrency(getConvertedPrice(i.price * i.quantity), activeCurrency),
+        }));
 
-      // Show success modal with WhatsApp action button and digital attachments
-      setOrderSuccess({ ...(newOrder || {}), items: orderedItems, waUrl, isFreeDigitalClaim: isFreeDigitalOnly });
-    } else {
+        const activeAccount = store.paymentAccounts.find(a => a.type === selectedPayment);
+        const paymentName = activeAccount?.name || (selectedPayment === 'cod' ? 'الدفع عند الاستلام (COD)' : selectedPayment);
+
+        // Build WhatsApp order message for the store owner
+        const whatsAppMessage = generateWhatsAppOrderMessage({
+          storeName: store.name,
+          orderNumber: newOrder?.orderNumber || '---',
+          customerName: finalName,
+          customerPhone: safePhone,
+          items: formattedItems,
+          totalFormatted: formatCurrency(cartTotalConverted, activeCurrency),
+          discountFormatted: appliedCoupon && discountConverted > 0 ? formatCurrency(discountConverted, activeCurrency) : undefined,
+          paymentMethodName: paymentName,
+          city: isServiceStore ? 'خدمة واستشارة مهنية' : (city || store.city || 'اليمن'),
+          address: isServiceStore ? 'تقديم واستلام الخدمة مباشرة' : (deliveryType === 'pickup' ? 'استلام من الفرع' : address),
+          notes,
+          paymentProofUrl: paymentProofUrl || undefined,
+        });
+
+        const waUrl = formatWhatsAppUrl(
+          store.whatsapp || store.phone,
+          store.name,
+          whatsAppMessage
+        );
+
+        // For paid/manual orders open WhatsApp directly; for free digital files keep customer focused on download button
+        if (waUrl && typeof window !== 'undefined' && !isFreeDigitalOnly) {
+          try {
+            window.open(waUrl, '_blank');
+          } catch (e) {
+            console.error('Failed to auto-open WhatsApp:', e);
+          }
+        }
+
+        const orderedItems = [...cart];
+        setCart([]);
+        setIsCheckoutOpen(false);
+        if (newOrder) {
+          setCustomerOrders((prev) => {
+            if (prev.some((o) => o?.id === newOrder.id)) return prev;
+            return [newOrder, ...prev];
+          });
+        }
+
+        // Show success modal with WhatsApp action button and digital attachments
+        setOrderSuccess({ ...(newOrder || {}), items: orderedItems, waUrl, isFreeDigitalClaim: isFreeDigitalOnly });
+      } else {
+        checkoutIdempotencyRef.current = '';
+        toast.error(result.error || 'حدث خطأ أثناء إنشاء الطلب. حاول مرة أخرى.');
+      }
+    } finally {
       setIsSubmittingOrder(false);
-      toast.error('حدث خطأ أثناء إنشاء الطلب. حاول مرة أخرى.');
     }
   };
 
@@ -2325,7 +2362,7 @@ export default function CustomerStorefrontPage({
                         </div>
                       </div>
 
-                      <p className="text-xs sm:text-sm leading-relaxed max-w-4xl pt-1" style={{ color: palette.textMuted }}>
+                      <p className="w-full text-xs sm:text-sm md:text-[15px] leading-relaxed sm:leading-relaxed md:leading-relaxed whitespace-pre-line pt-1" style={{ color: palette.textMuted }}>
                         {parsedThemeConfigForType.providerBio || store.description || 'نقدم خدمات واستشارات مهنية متخصصة قائمة على الخبرة والحلول الدقيقة التي تضمن تحقيق أهدافكم بكل كفاءة وسرية.'}
                       </p>
 
@@ -2983,7 +3020,7 @@ export default function CustomerStorefrontPage({
                                           color: primaryColor,
                                           borderRadius: buttonRadiusClass === 'rounded-full' ? '9999px' : '10px',
                                         }}
-                                        title="في مكتبتك"
+                                        title={owned.digitalFileUrl ? 'في مكتبتك' : 'في حسابك'}
                                       >
                                         <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                                         <span className="hidden xs:inline">في حسابك</span>
@@ -3379,7 +3416,7 @@ export default function CustomerStorefrontPage({
           />
           
           <div className="fixed inset-y-0 left-0 max-w-full flex w-full sm:w-auto">
-            <div className="w-full sm:w-96 bg-white dark:bg-slateDark-900 border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col justify-between">
+            <div className="w-full sm:w-96 bg-white dark:bg-slateDark-900 text-slate-900 dark:text-slate-100 border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col justify-between">
               
               <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -3511,7 +3548,7 @@ export default function CustomerStorefrontPage({
       {/* One-Step Checkout Modal */}
       {isCheckoutOpen && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/70 backdrop-blur-sm animate-fadeIn p-0 sm:p-4">
-          <div className="relative w-full sm:max-w-xl bg-white dark:bg-slateDark-900 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden max-h-[92vh] flex flex-col animate-slide-up sm:animate-fadeIn">
+          <div className="relative w-full sm:max-w-xl bg-white dark:bg-slateDark-900 text-slate-900 dark:text-slate-100 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden max-h-[92vh] flex flex-col animate-slide-up sm:animate-fadeIn">
             
             <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
               <h3 className="text-xs sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -3760,7 +3797,7 @@ export default function CustomerStorefrontPage({
                               <div className="font-bold text-slate-900 dark:text-white">
                                 بيانات التحويل إلى {activeAcc.name}:
                               </div>
-                              <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs font-mono p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 gap-1">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs font-mono p-2 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 gap-1">
                                 <span>رقم الحساب: <strong>{activeAcc.accountNumber || store.phone}</strong></span>
                                 <span>الاسم: {activeAcc.accountName || store.name}</span>
                               </div>
@@ -3830,10 +3867,10 @@ export default function CustomerStorefrontPage({
                 )}
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-slate-100 dark:bg-slate-800/80 space-y-1.5">
+              <div className="p-3.5 rounded-2xl bg-slate-100 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 space-y-1.5">
                 <div className="flex justify-between text-xs">
-                  <span className="text-slate-500">المجموع الفرعي ({cart.length} أصناف):</span>
-                  <span className="font-bold">{formatCurrency(cartSubtotalConverted, activeCurrency)}</span>
+                  <span className="text-slate-500 dark:text-slate-400">المجموع الفرعي ({cart.length} أصناف):</span>
+                  <span className="font-bold text-slate-900 dark:text-white">{formatCurrency(cartSubtotalConverted, activeCurrency)}</span>
                 </div>
                 {appliedCoupon && discountConverted > 0 && (
                   <div className="flex justify-between text-xs text-brand-600 dark:text-brand-400">
@@ -3843,8 +3880,8 @@ export default function CustomerStorefrontPage({
                 )}
                 {!isServiceStore && (
                   <div className="flex justify-between text-xs">
-                    <span className="text-slate-500">رسوم التوصيل:</span>
-                    <span className="font-bold">
+                    <span className="text-slate-500 dark:text-slate-400">رسوم التوصيل:</span>
+                    <span className="font-bold text-slate-900 dark:text-white">
                       {deliveryType === 'pickup' ? 'مجاني (استلام)' : appliedCoupon?.type === 'shipping' ? 'مجاني بالكوبون' : formatCurrency(shippingCostConverted, activeCurrency)}
                     </span>
                   </div>
@@ -4283,7 +4320,19 @@ export default function CustomerStorefrontPage({
               )}
               {(() => {
                 const digitalItem = orderSuccess.items?.find((it: any) => it.digitalFileUrl);
-                if (!isServiceStore && !orderSuccess.isFreeDigitalClaim && !digitalItem) return null;
+                if (!isServiceStore && !orderSuccess.isFreeDigitalClaim && !digitalItem) {
+                  if (!currentCustomer) return null;
+                  return (
+                    <Link
+                      href={`/store/${store.slug}/account?tab=orders`}
+                      className="w-full py-3.5 rounded-xl text-white font-bold flex items-center justify-center gap-2 transition-all shadow-md active:scale-95 text-sm"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      <ShoppingBag className="w-4 h-4" />
+                      <span>عرض طلباتي وحسابي 🛍️</span>
+                    </Link>
+                  );
+                }
                 const detailParam =
                   digitalItem?.productId && orderSuccess?.id
                     ? `&detail=${encodeURIComponent(`${orderSuccess.id}-${digitalItem.productId}`)}`

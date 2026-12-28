@@ -1,11 +1,23 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { verifySessionToken } from '@/lib/session';
+import { isSensitiveScannerPath } from '@/lib/security-utils';
 
 export async function middleware(request: NextRequest) {
   const url = request.nextUrl;
   const hostname = request.headers.get('host') || '';
   const pathname = url.pathname;
+
+  // Hard block requests probing dotfiles (.env, .git) or CMS scanners
+  if (isSensitiveScannerPath(pathname)) {
+    return new NextResponse('Not Found', {
+      status: 404,
+      headers: {
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex',
+      },
+    });
+  }
 
   const isMainDomain =
     hostname.includes('localhost') ||

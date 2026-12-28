@@ -42,12 +42,15 @@ export default function ThemeBuilderPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [isSavedSuccessfully, setIsSavedSuccessfully] = useState(false);
   const hydratedThemeForIdRef = React.useRef<string | null>(null);
+  const hasBannerChangedRef = React.useRef(false);
+  const hasUserEditedRef = React.useRef(false);
 
   useEffect(() => {
-    const hydrateFromStore = (s: any) => {
+    const hydrateFromStore = (s: any, forceFresh = false) => {
       if (!s) return;
       setStore(s as any);
-      if (hydratedThemeForIdRef.current === s.id) return;
+      if (!forceFresh && hydratedThemeForIdRef.current === s.id) return;
+      if (forceFresh && hasUserEditedRef.current) return;
       hydratedThemeForIdRef.current = s.id;
       let parsed: any = null;
       if (typeof s.themeConfig === 'string') {
@@ -96,24 +99,19 @@ export default function ThemeBuilderPage() {
     };
 
     if (layoutStore && (layoutStore.slug === slug || layoutStore.id === slug)) {
-      hydrateFromStore(layoutStore);
-      getProductsByStoreAction(layoutStore.id)
-        .then((prods) => {
-          if (Array.isArray(prods)) setStoreProducts(prods);
-        })
-        .catch(() => {});
-      return;
+      hydrateFromStore(layoutStore, false);
     }
 
+    let isCancelled = false;
     async function init() {
       if (slug) {
         try {
           const s = await getStoreBySlugAction(slug);
-          if (s) {
-            hydrateFromStore(s);
+          if (!isCancelled && s) {
+            hydrateFromStore(s, true);
             getProductsByStoreAction(s.id)
               .then((prods) => {
-                if (Array.isArray(prods)) setStoreProducts(prods);
+                if (!isCancelled && Array.isArray(prods)) setStoreProducts(prods);
               })
               .catch(() => {});
           }
@@ -123,6 +121,9 @@ export default function ThemeBuilderPage() {
       }
     }
     init();
+    return () => {
+      isCancelled = true;
+    };
   }, [slug, layoutStore]);
 
   // Loading skeleton state
@@ -158,24 +159,27 @@ export default function ThemeBuilderPage() {
   const fontFamily = themeConfig?.typography?.fontFamily || 'Tajawal';
   const borderRadius = themeConfig?.layout?.borderRadius || 'curved';
 
-  // Apply a ready preset without erasing profile/portfolio/legal content
+  // Apply a ready preset without erasing profile/portfolio/legal/bio content
   const handleApplyPreset = (preset: ThemePreset) => {
-    setThemeConfig({
-      ...(themeConfig as any),
+    hasUserEditedRef.current = true;
+    setThemeConfig((prev) => ({
+      ...(prev as any),
       ...preset.config,
+      storeType: (prev as any)?.storeType || preset.config.storeType,
       colors: { ...preset.config.colors },
       typography: { ...preset.config.typography },
       layout: { ...preset.config.layout },
       sections: safeSections.length > 0 ? safeSections : preset.config.sections,
-    });
+    }));
   };
 
   // Apply a curated multi-layer color palette (Primary, Accent, Background, Surface, Texts)
   const handleApplyPalette = (colors: ThemeConfig['colors']) => {
-    setThemeConfig({
-      ...themeConfig,
+    hasUserEditedRef.current = true;
+    setThemeConfig((prev) => ({
+      ...prev,
       colors: { ...colors },
-    });
+    }));
   };
 
   // Section visibility toggle
@@ -231,19 +235,32 @@ export default function ThemeBuilderPage() {
       const payloadThemeConfig = {
         ...themeConfig,
         colors: normalizedColors,
-        bannerUrl,
         bannerFit,
+        ...(hasBannerChangedRef.current ? { bannerUrl } : {}),
       };
       const res = await updateStoreAction(store.id, { 
         primaryColor: normalizedColors.primary,
-        banner: bannerUrl,
+        ...(hasBannerChangedRef.current ? { banner: bannerUrl } : {}),
         themeConfig: JSON.stringify(payloadThemeConfig),
+        themeVisualOnly: true,
       });
       if (!res?.success) {
         toast.error(res?.error || 'تعذر حفظ تعديلات الهوية والألوان');
         return;
       }
-      setThemeConfig(payloadThemeConfig);
+      hasBannerChangedRef.current = false;
+      hasUserEditedRef.current = false;
+      const savedThemeParsed = (() => {
+        if (typeof (res.store as any)?.themeConfig === 'string') {
+          try { return JSON.parse((res.store as any).themeConfig); } catch { return null; }
+        }
+        return (res.store as any)?.themeConfig || null;
+      })();
+      if (savedThemeParsed) {
+        setThemeConfig(savedThemeParsed);
+      } else {
+        setThemeConfig(payloadThemeConfig);
+      }
       if (res.store) {
         setStore(res.store as any);
         setLayoutStore(res.store as any);
@@ -441,7 +458,7 @@ export default function ThemeBuilderPage() {
                   </h3>
                   <p className="text-[11px] text-slate-500">
                     {isServiceStore 
-                      ? 'قوالب مخصصة حصرياً للمستشارين والمكاتب المهنية والمدربين لحجز الخدمات والمواعيد.' 
+                      ? 'قوالب مخصصة حصرياً للمستشارين والمكاتب المهنية ومقدمي الخدمات لحجز الخدمات والمواعيد.' 
                       : 'كل قالب يغير شكل وهندسة وعناصر العرض كلياً ليناسب تخصص تجارتك.'}
                   </p>
                 </div>
@@ -821,6 +838,8 @@ export default function ThemeBuilderPage() {
                   <ImageUploader
                     value={(themeConfig as any)?.bannerUrl || store.banner || ''}
                     onChange={(url) => {
+                      hasBannerChangedRef.current = true;
+                      hasUserEditedRef.current = true;
                       setThemeConfig({ ...themeConfig, bannerUrl: url } as any);
                       setStore({ ...store, banner: url });
                     }}
@@ -1410,13 +1429,15 @@ export default function ThemeBuilderPage() {
                             style={{ background: `linear-gradient(135deg, ${primaryColor}, ${secondaryColor})` }}
                           />
                         )}
-                        <div className="relative z-10 space-y-1.5 max-w-sm">
-                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-md text-white" style={{ backgroundColor: secondaryColor }}>
-                            {isServiceStore ? 'بروفايل معتمد' : 'عرض حصري'}
-                          </span>
-                          <h2 className="text-xs sm:text-base font-black">{secSettings.bannerTitle}</h2>
-                          <p className="text-[10px] text-slate-300">{secSettings.bannerSubtitle}</p>
-                        </div>
+                        {!(themeConfig as any)?.hideBannerTexts && (
+                          <div className="relative z-10 space-y-1.5 max-w-sm">
+                            <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-md text-white" style={{ backgroundColor: secondaryColor }}>
+                              {isServiceStore ? 'بروفايل معتمد' : 'عرض حصري'}
+                            </span>
+                            <h2 className="text-xs sm:text-base font-black">{secSettings.bannerTitle || store.name}</h2>
+                            <p className="text-[10px] text-slate-300">{secSettings.bannerSubtitle || store.description}</p>
+                          </div>
+                        )}
                       </div>
                     );
                   }
@@ -1481,7 +1502,23 @@ export default function ThemeBuilderPage() {
                   // 4. PRODUCTS GRID
                   if (section.type === 'products_grid') {
                     return (
-                      <div key={section.id} className="space-y-2">
+                      <div key={section.id} className="space-y-3">
+                        {isServiceStore && ((themeConfig as any)?.providerBio || store.description) && (
+                          <div
+                            className="p-3 rounded-xl border text-right space-y-1"
+                            style={{
+                              backgroundColor: previewPalette.surface,
+                              borderColor: previewPalette.border,
+                              color: previewPalette.textMain,
+                            }}
+                          >
+                            <div className="text-[10px] font-black">نبذة تعريفية وسيرة مهنية</div>
+                            <p className="text-[9px] leading-relaxed whitespace-pre-line line-clamp-3" style={{ color: previewPalette.textMuted }}>
+                              {(themeConfig as any)?.providerBio || store.description}
+                            </p>
+                          </div>
+                        )}
+                      <div className="space-y-2">
                         <div className="flex items-center justify-between">
                           <h3 className="text-xs font-black" style={{ color: previewPalette.textMain }}>
                             {secSettings.bannerTitle || (isServiceStore ? 'الخدمات والاستشارات المتاحة' : 'المنتجات الأكثر طلباً')}
@@ -1548,6 +1585,7 @@ export default function ThemeBuilderPage() {
                             </div>
                           ))}
                         </div>
+                      </div>
                       </div>
                     );
                   }

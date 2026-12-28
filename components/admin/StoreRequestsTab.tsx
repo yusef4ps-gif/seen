@@ -292,7 +292,13 @@ export default function StoreRequestsTab() {
             <div key={store.id} className="bg-white dark:bg-slateDark-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-6">
               
               <div className="flex items-start gap-4">
-                <img src={store.logo} alt={store.name} className="w-16 h-16 rounded-2xl object-cover bg-slate-100 border border-slate-200 dark:border-slate-700" />
+                {store.logo ? (
+                  <img src={store.logo} alt={store.name} className="w-16 h-16 rounded-2xl object-cover bg-slate-100 border border-slate-200 dark:border-slate-700 shrink-0" />
+                ) : (
+                  <div className="w-16 h-16 rounded-2xl bg-brand-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 flex items-center justify-center font-black text-xl shrink-0">
+                    {store.name?.charAt(0) || 'م'}
+                  </div>
+                )}
                 <div>
                   <h3 className="font-bold text-lg text-slate-900 dark:text-white mb-1">{store.name}</h3>
                   <p className="text-sm text-slate-500 dark:text-slate-400 mb-3 line-clamp-1">{store.description}</p>

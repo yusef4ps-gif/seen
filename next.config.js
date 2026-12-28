@@ -1,3 +1,5 @@
+const { buildContentSecurityPolicy } = require('./lib/security-utils-cjs');
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
@@ -9,8 +11,16 @@ const nextConfig = {
         source: '/(.*)',
         headers: [
           {
+            key: 'Strict-Transport-Security',
+            value: 'max-age=31536000; includeSubDomains',
+          },
+          {
             key: 'X-Frame-Options',
             value: 'DENY',
+          },
+          {
+            key: 'Content-Security-Policy',
+            value: buildContentSecurityPolicy("'none'"),
           },
           {
             key: 'X-Content-Type-Options',
@@ -35,7 +45,7 @@ const nextConfig = {
           },
           {
             key: 'Content-Security-Policy',
-            value: "frame-ancestors 'self'",
+            value: buildContentSecurityPolicy("'self'"),
           },
         ],
       },

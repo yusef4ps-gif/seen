@@ -848,7 +848,7 @@ export default function InteractiveLaptopShowcase({
                         أساعد أصحاب المشاريع والمتاجر على مضاعفة مبيعاتهم عبر استراتيجيات الإعلان الرقمي، بناء مسارات التحويل، وتقديم جلسات استشارية عملية خطوة بخطوة.
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px] font-bold">
-                        <div className="p-2.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300">✓ مدرب ومستشار تسويق معتمد</div>
+                        <div className="p-2.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300">✓ مستشار تسويق وبناء علامات تجارية</div>
                         <div className="p-2.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300">✓ مكتبة ملفات رقمية فورية</div>
                         <div className="p-2.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300">✓ دفع واستلام فوري عبر المنصة</div>
                       </div>

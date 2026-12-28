@@ -259,7 +259,7 @@ export default function OffersSidebar({
       {/* Slide-Out Full Deals & Coupons Summary Drawer */}
       <aside
         aria-label="تفاصيل العروض والخصومات والكوبونات"
-        className={`fixed top-0 right-0 bottom-0 z-50 w-[88vw] max-w-sm bg-white dark:bg-slateDark-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col transition-transform duration-300 ease-out ${
+        className={`fixed top-0 right-0 bottom-0 z-50 w-[88vw] max-w-md bg-white dark:bg-slateDark-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col transition-transform duration-300 ease-out ${
           isOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none'
         }`}
       >

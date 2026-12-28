@@ -17,6 +17,7 @@ import {
   inspectUserConflictByPhone,
   purgeOrphanedUsers,
 } from '@/lib/account-cleanup';
+import { enforceServerRateLimit } from '@/lib/rate-limit';
 
 const REG_OTP_COOKIE = 'seen_reg_otp';
 
@@ -163,6 +164,14 @@ export async function loginMerchantAction(phoneOrEmail: string, password: string
     const cleanIdentifier = phoneOrEmail.trim().toLowerCase();
     const rawIdentifier = phoneOrEmail.trim();
 
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:merchant:login',
+      identifierSuffix: cleanIdentifier,
+      maxRequests: 15,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
+
     const user = await prisma.user.findFirst({
       where: {
         OR: [
@@ -264,6 +273,14 @@ export async function switchStoreAction(storeId: string) {
 export async function sendVerificationCodeAction(email: string, name: string) {
   try {
     const cleanEmail = email.trim().toLowerCase();
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:otp:send',
+      identifierSuffix: cleanEmail,
+      maxRequests: 6,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
+
     const emailConflict = await inspectUserConflictByEmail(cleanEmail);
 
     if (emailConflict.hasActiveConflict) {
@@ -369,6 +386,14 @@ export async function registerMerchantAction(data: {
 export async function sendLoginVerificationCodeAction(email: string, name: string) {
   try {
     const cleanEmail = email.trim().toLowerCase();
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:otp:send',
+      identifierSuffix: cleanEmail,
+      maxRequests: 6,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
+
     const user = await prisma.user.findFirst({
       where: { OR: [{ email: cleanEmail }, { email: email.trim() }] },
     });
@@ -404,6 +429,14 @@ export async function completeMerchantOtpLoginAction(phoneOrEmail: string, code:
   try {
     const cleanIdentifier = phoneOrEmail.trim().toLowerCase();
     const rawIdentifier = phoneOrEmail.trim();
+
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:otp:verify',
+      identifierSuffix: cleanIdentifier,
+      maxRequests: 10,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
 
     const user = await prisma.user.findFirst({
       where: {
@@ -471,6 +504,14 @@ export async function sendMerchantPasswordResetOtpAction(phoneOrEmail: string) {
   try {
     const clean = phoneOrEmail.trim().toLowerCase();
     const raw = phoneOrEmail.trim();
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:otp:send',
+      identifierSuffix: clean,
+      maxRequests: 6,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
+
     const user = await prisma.user.findFirst({
       where: { OR: [{ email: clean }, { email: raw }, { phone: raw }] },
     });
@@ -508,6 +549,14 @@ export async function resetMerchantPasswordWithOtpAction(phoneOrEmail: string, c
     }
     const clean = phoneOrEmail.trim().toLowerCase();
     const raw = phoneOrEmail.trim();
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:otp:verify',
+      identifierSuffix: clean,
+      maxRequests: 10,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
+
     const user = await prisma.user.findFirst({
       where: { OR: [{ email: clean }, { email: raw }, { phone: raw }] },
     });
@@ -627,6 +676,14 @@ export async function verifyTurnstileTokenAction(token: string, ipAddress: strin
 export async function sendSuperAdminOtpAction(email: string) {
   try {
     const cleanEmail = email.trim().toLowerCase();
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:otp:send',
+      identifierSuffix: cleanEmail,
+      maxRequests: 6,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
+
     const user = await prisma.user.findUnique({ where: { email: cleanEmail } });
     if (!user || user.role !== 'SUPER_ADMIN') {
       return { success: false, error: 'غير مصرح.' };
@@ -658,6 +715,14 @@ export async function sendSuperAdminOtpAction(email: string) {
 
 export async function verifySuperAdminOtpAction(email: string, code: string) {
   const cleanEmail = email.trim().toLowerCase();
+  const rl = await enforceServerRateLimit({
+    scope: 'auth:otp:verify',
+    identifierSuffix: cleanEmail,
+    maxRequests: 10,
+    windowMs: 10 * 60 * 1000,
+  });
+  if (!rl.allowed) return { success: false, error: rl.error };
+
   const user = await prisma.user.findUnique({ where: { email: cleanEmail } });
   if (!user || user.role !== 'SUPER_ADMIN') {
     return { success: false, error: 'غير مصرح.' };
@@ -733,6 +798,14 @@ export async function getMerchantUserAction() {
 export async function sendMerchantOtpAction(email: string) {
   try {
     const cleanEmail = email.trim().toLowerCase();
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:otp:send',
+      identifierSuffix: cleanEmail,
+      maxRequests: 6,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
+
     const user = await prisma.user.findFirst({
       where: { OR: [{ email: cleanEmail }, { email: email.trim() }] },
     });
@@ -767,6 +840,14 @@ export async function sendMerchantOtpAction(email: string) {
 export async function verifyMerchantOtpAction(email: string, code: string) {
   try {
     const cleanEmail = email.trim().toLowerCase();
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:otp:verify',
+      identifierSuffix: cleanEmail,
+      maxRequests: 10,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
+
     const user = await prisma.user.findFirst({
       where: { OR: [{ email: cleanEmail }, { email: email.trim() }] },
       include: { stores: { orderBy: { createdAt: 'desc' } } },
@@ -811,6 +892,13 @@ export async function verifyMerchantOtpAction(email: string, code: string) {
 export async function loginAdminAction(email: string, password: string) {
   try {
     const cleanEmail = email.trim().toLowerCase();
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:admin:login',
+      identifierSuffix: cleanEmail,
+      maxRequests: 10,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
 
     const user = await prisma.user.findFirst({
       where: {

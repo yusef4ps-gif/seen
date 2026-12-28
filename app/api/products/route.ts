@@ -2,6 +2,12 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireStoreOwner } from '@/app/actions/auth';
 import { invalidateStoreCache } from '@/app/actions/store';
+import { invalidateCachedProducts } from '@/lib/server-cache';
+import {
+  buildNetlifyCacheHeaders,
+  distributedCacheDelete,
+  purgeNetlifyCacheTags,
+} from '@/lib/distributed-cache';
 
 // GET /api/products - Get products (optional filter by storeId)
 export async function GET(request: Request) {
@@ -25,7 +31,14 @@ export async function GET(request: Request) {
       })),
     }));
 
-    return NextResponse.json(parsed);
+    return NextResponse.json(parsed, {
+      headers: buildNetlifyCacheHeaders({
+        sMaxAgeSec: 20,
+        staleWhileRevalidateSec: 90,
+        varyQuery: ['storeId'],
+        tags: [storeId ? `products-${storeId}` : 'products-all'],
+      }),
+    });
   } catch (error) {
     console.error('Error fetching products:', error);
     return NextResponse.json({ error: 'Failed to fetch products' }, { status: 500 });
@@ -76,6 +89,9 @@ export async function POST(request: Request) {
     });
 
     await invalidateStoreCache(storeId);
+    invalidateCachedProducts(storeId);
+    void distributedCacheDelete('products', [storeId]);
+    void purgeNetlifyCacheTags([`products-${storeId}`, 'products-all']);
 
     return NextResponse.json({
       ...newProduct,

@@ -150,15 +150,15 @@ export default function LandingClient({
     },
     {
       id: 'consulting',
-      title: 'الاستشارات والتدريب',
-      desc: 'دورات، استشارات، جلسات',
+      title: 'الاستشارات والجلسات',
+      desc: 'استشارات مهنية، جلسات متخصصة',
       icon: GraduationCap,
       visible: serviceAllowed,
     },
     {
       id: 'digital',
       title: 'المنتجات الرقمية',
-      desc: 'كتب، قوالب، دورات وغيرها',
+      desc: 'كتب، قوالب، ملفات رقمية وغيرها',
       icon: FileText,
       visible: serviceAllowed || storeAllowed,
     },
@@ -205,7 +205,7 @@ export default function LandingClient({
               <p className="text-sm sm:text-base lg:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl font-medium">
                 {t(
                   'landing_hero_subtitle',
-                  'سواء كنت تاجراً تبيع المنتجات، أو مستقلاً تقدم الخدمات، أو مدرباً ومستشاراً تبيع خبرتك ومعرفتك، تمنحك سِين الأدوات لإنشاء مساحتك الرقمية وعرض ما تقدمه والبيع عبر الإنترنت.'
+                  'سواء كنت تاجراً تبيع المنتجات، أو مستقلاً تقدم الخدمات، أو مستشاراً وخبيراً تبيع خبرتك ومعرفتك، تمنحك سِين الأدوات لإنشاء مساحتك الرقمية وعرض ما تقدمه والبيع عبر الإنترنت.'
                 )}
               </p>
 

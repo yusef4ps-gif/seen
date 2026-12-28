@@ -12,6 +12,7 @@ import { Store, Order } from '@/lib/types';
 import { formatCurrency } from '@/lib/currency-engine';
 import { getOrderByIdAction, customerConfirmDeliveryAction, requestOrderReturnAction } from '@/app/actions/order';
 import { getStoreBySlugAction } from '@/app/actions/store';
+import { getCurrentCustomerAction } from '@/app/actions/customer-auth';
 
 export default function OrderTrackingPage() {
   const params = useParams();
@@ -20,6 +21,7 @@ export default function OrderTrackingPage() {
 
   const [store, setStore] = useState<Store | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
@@ -75,7 +77,7 @@ export default function OrderTrackingPage() {
       alert('تم إرسال طلب الاسترجاع بنجاح');
       setIsReturnModalOpen(false);
       // Reload order to reflect new status
-      const o = await getOrderByIdAction(orderId);
+      const o = await getOrderByIdAction(orderId, store?.id);
       if (o) setOrder(o);
     } else {
       alert(res.error || 'حدث خطأ أثناء إرسال الطلب');
@@ -93,8 +95,14 @@ export default function OrderTrackingPage() {
           const s = await getStoreBySlugAction(slug);
           if (s) {
             setStore(s as any);
-            const ord = await getOrderByIdAction(orderId);
-            if (ord) setOrder(ord as any);
+            const ord = await getOrderByIdAction(orderId, s.id);
+            if (ord) {
+              setOrder(ord as any);
+              setAuthRequired(false);
+            } else {
+              const cust = await getCurrentCustomerAction().catch(() => null);
+              setAuthRequired(!cust || cust.storeId !== s.id);
+            }
           }
         } catch (error) {
           console.error("Error loading order tracking info:", error);
@@ -140,11 +148,24 @@ export default function OrderTrackingPage() {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center p-6 text-center bg-slate-50 dark:bg-slateDark-950 text-slate-900 dark:text-white">
         <Package className="w-16 h-16 text-slate-300 mb-4" />
-        <h2 className="text-xl font-bold mb-2">عفواً، لم نتمكن من العثور على الطلب</h2>
-        <p className="text-sm text-slate-500 mb-6">قد يكون رقم الطلب غير صحيح أو تم حذفه.</p>
-        <Link href={`/store/${slug}`} className="px-6 py-3 bg-brand-600 hover:bg-brand-700 transition-colors text-white rounded-xl font-bold text-sm">
-          العودة للمتجر
-        </Link>
+        <h2 className="text-xl font-bold mb-2">
+          {authRequired ? 'يرجى تسجيل الدخول لعرض تفاصيل الطلب' : 'عفواً، لم نتمكن من العثور على الطلب'}
+        </h2>
+        <p className="text-sm text-slate-500 mb-6 max-w-md">
+          {authRequired
+            ? 'لحماية خصوصيتك وبيانات طلبك، يجب تسجيل الدخول بحساب العميل المرتبط بهذا الطلب أولاً.'
+            : 'قد يكون رقم الطلب غير صحيح أو أن الحساب الحالي لا يملك صلاحية الوصول إليه.'}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {authRequired && (
+            <Link href={`/store/${slug}/account`} className="px-6 py-3 bg-emerald-600 hover:bg-emerald-700 transition-colors text-white rounded-xl font-bold text-sm">
+              تسجيل الدخول لحسابي
+            </Link>
+          )}
+          <Link href={`/store/${slug}`} className="px-6 py-3 bg-brand-600 hover:bg-brand-700 transition-colors text-white rounded-xl font-bold text-sm">
+            العودة للمتجر
+          </Link>
+        </div>
       </div>
     );
   }

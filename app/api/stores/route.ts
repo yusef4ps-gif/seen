@@ -2,11 +2,14 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/app/actions/auth';
 import { invalidateStoreCache } from '@/app/actions/store';
+import { buildNetlifyCacheHeaders } from '@/lib/distributed-cache';
+import { REQUIRE_STORE_APPROVAL_KEY, isStoreApprovalRequired } from '@/lib/platform-mode';
 
 // GET /api/stores - Fetch public storefront directory metadata (never expose apiKeys)
 export async function GET() {
   try {
     const stores = await prisma.store.findMany({
+      where: { planStatus: { notIn: ['pending_approval', 'rejected', 'suspended'] } },
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,
@@ -38,7 +41,13 @@ export async function GET() {
       customRates: JSON.parse(s.customRates || '{}'),
     }));
 
-    return NextResponse.json(parsedStores);
+    return NextResponse.json(parsedStores, {
+      headers: buildNetlifyCacheHeaders({
+        sMaxAgeSec: 30,
+        staleWhileRevalidateSec: 120,
+        tags: ['stores-directory'],
+      }),
+    });
   } catch (error) {
     console.error('Error fetching stores:', error);
     return NextResponse.json({ error: 'Failed to fetch stores' }, { status: 500 });
@@ -65,6 +74,12 @@ export async function POST(req: Request) {
     const cleanSlug = slug.toLowerCase().trim().replace(/[^a-z0-9-]/g, '-');
     const existing = await prisma.store.findUnique({ where: { slug: cleanSlug } });
     const finalSlug = existing ? `${cleanSlug}-${Math.floor(100 + Math.random() * 900)}` : cleanSlug;
+
+    const approvalSetting = await prisma.siteContent.findUnique({
+      where: { key: REQUIRE_STORE_APPROVAL_KEY },
+      select: { value: true },
+    });
+    const requiresAdminApproval = isStoreApprovalRequired(approvalSetting?.value);
 
     const newStore = await prisma.store.create({
       data: {
@@ -126,7 +141,7 @@ export async function POST(req: Request) {
           },
         ]),
         planTier: 'free',
-        planStatus: 'trial',
+        planStatus: requiresAdminApproval ? 'pending_approval' : 'trial',
         activeVisitorsNow: 1,
       },
     });

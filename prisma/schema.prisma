@@ -152,6 +152,7 @@ model Order {
   paymentProofUrl    String?  @default("")
   paymentProofStatus String?  @default("unverified") // unverified, verified, rejected
   status             String   @default("new")        // pending_payment, new, processing, shipped, delivered, cancelled, returned, partially_returned
+  idempotencyKey     String?
   notes              String?  @default("")
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
@@ -162,6 +163,7 @@ model Order {
   returns            OrderReturn[]
 
   @@unique([storeId, orderNumber])
+  @@unique([storeId, idempotencyKey])
   @@index([storeId])
   @@index([storeId, status])
   @@index([createdAt])
@@ -291,4 +293,13 @@ model BlockedIP {
   ipAddress String   @unique
   reason    String?  @db.Text
   createdAt DateTime @default(now())
+}
+
+model RateLimitEntry {
+  key         String   @id
+  count       Int      @default(1)
+  windowStart DateTime @default(now())
+  expiresAt   DateTime
+
+  @@index([expiresAt])
 }

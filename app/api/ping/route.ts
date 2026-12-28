@@ -36,7 +36,10 @@ export async function POST(req: Request) {
       }
     }
 
-    return NextResponse.json({ success: true, activeVisitorsNow: currentActive });
+    return NextResponse.json(
+      { success: true, activeVisitorsNow: currentActive },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (error) {
     console.error('Error in ping API:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
@@ -67,7 +70,10 @@ export async function GET(req: Request) {
       }
     }
 
-    return NextResponse.json({ success: true, activeVisitorsNow: currentActive });
+    return NextResponse.json(
+      { success: true, activeVisitorsNow: currentActive },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (error) {
     console.error('Error in ping API GET:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });

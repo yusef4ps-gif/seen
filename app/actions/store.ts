@@ -10,6 +10,8 @@ import { StoreFeaturePermissions, SubscriptionPlan } from '@/lib/types';
 import { isStoreFeatureAllowed, parseJsonObject } from '@/lib/store-permissions';
 import {
   PLATFORM_OFFERING_MODE_KEY,
+  REQUIRE_STORE_APPROVAL_KEY,
+  isStoreApprovalRequired,
   normalizePlatformOfferingMode,
   validateRequestedStoreCreationType,
 } from '@/lib/platform-mode';
@@ -29,6 +31,13 @@ import {
   setCachedPlans,
   invalidateCachedPlans,
 } from '@/lib/server-cache';
+import {
+  distributedCacheGet,
+  distributedCacheSet,
+  distributedCacheDelete,
+  purgeNetlifyCacheTags,
+} from '@/lib/distributed-cache';
+import { measureOperation } from '@/lib/observability';
 
 // Re-export the initial default JSON from storeEngine logic to use when creating a new store
 const DEFAULT_CUSTOM_RATES = JSON.stringify({
@@ -151,12 +160,14 @@ export async function createStoreAction(data: any) {
       return { success: false, error: 'كلمة المرور يجب أن لا تقل عن 4 خانات لحماية المتجر.' };
     }
 
-    // Enforce Super Admin's platform offering mode (both | service_only | store_only)
-    const offeringSetting = await prisma.siteContent.findUnique({
-      where: { key: PLATFORM_OFFERING_MODE_KEY },
-      select: { value: true },
+    // Enforce Super Admin's platform offering mode (both | service_only | store_only) and approval policy
+    const platformSettings = await prisma.siteContent.findMany({
+      where: { key: { in: [PLATFORM_OFFERING_MODE_KEY, REQUIRE_STORE_APPROVAL_KEY] } },
+      select: { key: true, value: true },
     });
-    const currentOfferingMode = normalizePlatformOfferingMode(offeringSetting?.value);
+    const settingsMap = new Map(platformSettings.map((item) => [item.key, item.value]));
+    const currentOfferingMode = normalizePlatformOfferingMode(settingsMap.get(PLATFORM_OFFERING_MODE_KEY));
+    const requiresAdminApproval = isStoreApprovalRequired(settingsMap.get(REQUIRE_STORE_APPROVAL_KEY));
     const typeValidation = validateRequestedStoreCreationType(
       currentOfferingMode,
       data?.themeConfig?.storeType
@@ -243,7 +254,7 @@ export async function createStoreAction(data: any) {
         paymentAccounts: DEFAULT_PAYMENT_ACCOUNTS,
         shippingMethods: DEFAULT_SHIPPING_METHODS,
         planTier: 'free',
-        planStatus: 'trial',
+        planStatus: requiresAdminApproval ? 'pending_approval' : 'trial',
         planStartDate: new Date(),
         planEndDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
         activeVisitorsNow: 1,
@@ -262,11 +273,13 @@ export async function createStoreAction(data: any) {
       shippingMethods: newStore.shippingMethods ? JSON.parse(newStore.shippingMethods) : [],
     };
 
+    storeCache.clear();
     revalidatePath('/seenayhq7x');
+    revalidatePath('/seenayhq7x/requests');
     revalidatePath('/');
     
     try {
-      if (newStore.email) {
+      if (newStore.email && !requiresAdminApproval) {
         const dashboardLink = `${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'}/merchant/${newStore.slug}`;
         const storeLink = `${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'}/store/${newStore.slug}`;
         
@@ -363,6 +376,12 @@ const storeCache = {
 
 export async function invalidateStoreCache(slugOrId?: string) {
   invalidateCachedStore(slugOrId);
+  if (slugOrId) {
+    void distributedCacheDelete('store', [slugOrId]);
+    void purgeNetlifyCacheTags(['stores-directory', `store-${slugOrId}`, `store-id-${slugOrId}`]);
+  } else {
+    void purgeNetlifyCacheTags(['stores-directory']);
+  }
 }
 
 export async function getStoreBySlugAction(slug: string, forceFresh = false) {
@@ -371,42 +390,54 @@ export async function getStoreBySlugAction(slug: string, forceFresh = false) {
     if (cached) {
       return cached;
     }
+    const distCached = await distributedCacheGet<any>('store', slug);
+    if (distCached) {
+      setCachedStore([slug, distCached.slug, distCached.id, distCached.customDomain], distCached, 5_000);
+      return distCached;
+    }
   }
 
   try {
-    const isDomain = slug.includes('.');
-    let store = null;
-    if (isDomain) {
-      store = await prisma.store.findUnique({
-        where: { customDomain: slug }
-      });
-    }
-
-    if (!store) {
-      store = await prisma.store.findFirst({
-        where: {
-          OR: [
-            { slug: slug },
-            { id: slug }
-          ]
+    return await measureOperation(
+      'db:get_store_by_slug',
+      async () => {
+        const isDomain = slug.includes('.');
+        let store = null;
+        if (isDomain) {
+          store = await prisma.store.findUnique({
+            where: { customDomain: slug }
+          });
         }
-      });
-    }
 
-    if (!store) return null;
+        if (!store) {
+          store = await prisma.store.findFirst({
+            where: {
+              OR: [
+                { slug: slug },
+                { id: slug }
+              ]
+            }
+          });
+        }
 
-    const result = {
-      ...store,
-      themeConfig: store.themeConfig ? JSON.parse(store.themeConfig) : null,
-      storeServices: store.storeServices ? JSON.parse(store.storeServices) : [],
-      customRates: store.customRates ? JSON.parse(store.customRates) : null,
-      shippingMethods: store.shippingMethods ? JSON.parse(store.shippingMethods) : [],
-      paymentAccounts: store.paymentAccounts ? JSON.parse(store.paymentAccounts) : []
-    };
+        if (!store) return null;
 
-    setCachedStore([slug, result.slug, result.id, result.customDomain], result, 5_000);
+        const result = {
+          ...store,
+          themeConfig: store.themeConfig ? JSON.parse(store.themeConfig) : null,
+          storeServices: store.storeServices ? JSON.parse(store.storeServices) : [],
+          customRates: store.customRates ? JSON.parse(store.customRates) : null,
+          shippingMethods: store.shippingMethods ? JSON.parse(store.shippingMethods) : [],
+          paymentAccounts: store.paymentAccounts ? JSON.parse(store.paymentAccounts) : []
+        };
 
-    return result;
+        setCachedStore([slug, result.slug, result.id, result.customDomain], result, 5_000);
+        void distributedCacheSet('store', slug, result, 15);
+
+        return result;
+      },
+      { slowThresholdMs: 1200, metadata: { slug } }
+    );
   } catch (error) {
     console.error('Error fetching store by slug:', error);
     return null;
@@ -419,31 +450,43 @@ export async function getProductsByStoreAction(storeId: string, forceFresh = fal
     if (cached) {
       return cached;
     }
+    const distCached = await distributedCacheGet<any[]>('products', storeId);
+    if (distCached) {
+      setCachedProducts(storeId, distCached, 10_000);
+      return distCached;
+    }
   }
 
   try {
-    const products = await prisma.product.findMany({
-      where: { storeId },
-      include: { variants: true },
-      orderBy: { createdAt: 'desc' },
-    });
-    const parsed = products.map(p => {
-      const parsedTags: string[] = p.tags ? JSON.parse(p.tags) : [];
-      const urlTag = parsedTags.find(t => t.startsWith('digital_url:'));
-      const nameTag = parsedTags.find(t => t.startsWith('digital_name:'));
-      const accessTag = parsedTags.find(t => t.startsWith('digital_access:'));
+    return await measureOperation(
+      'db:get_products_by_store',
+      async () => {
+        const products = await prisma.product.findMany({
+          where: { storeId },
+          include: { variants: true },
+          orderBy: { createdAt: 'desc' },
+        });
+        const parsed = products.map(p => {
+          const parsedTags: string[] = p.tags ? JSON.parse(p.tags) : [];
+          const urlTag = parsedTags.find(t => t.startsWith('digital_url:'));
+          const nameTag = parsedTags.find(t => t.startsWith('digital_name:'));
+          const accessTag = parsedTags.find(t => t.startsWith('digital_access:'));
 
-      return {
-        ...p,
-        images: p.images ? JSON.parse(p.images) : [],
-        tags: parsedTags,
-        digitalFileUrl: urlTag ? decodeURIComponent(urlTag.replace('digital_url:', '')) : '',
-        digitalFileName: nameTag ? decodeURIComponent(nameTag.replace('digital_name:', '')) : '',
-        digitalFileAccess: (accessTag ? accessTag.replace('digital_access:', '') : 'instant') as any,
-      };
-    });
-    setCachedProducts(storeId, parsed, 10_000);
-    return parsed;
+          return {
+            ...p,
+            images: p.images ? JSON.parse(p.images) : [],
+            tags: parsedTags,
+            digitalFileUrl: urlTag ? decodeURIComponent(urlTag.replace('digital_url:', '')) : '',
+            digitalFileName: nameTag ? decodeURIComponent(nameTag.replace('digital_name:', '')) : '',
+            digitalFileAccess: (accessTag ? accessTag.replace('digital_access:', '') : 'instant') as any,
+          };
+        });
+        setCachedProducts(storeId, parsed, 10_000);
+        void distributedCacheSet('products', storeId, parsed, 20);
+        return parsed;
+      },
+      { slowThresholdMs: 1200, metadata: { storeId } }
+    );
   } catch (error) {
     console.error('Error fetching products:', error);
     return [];
@@ -501,16 +544,59 @@ import { convertCurrency } from '@/lib/currency-engine';
 
 async function sanitizeMerchantStoreUpdateData(currentStore: any, rawData: any, isSuperAdmin = false) {
   const safeData = { ...rawData };
+  const isThemeVisualOnly = safeData.themeVisualOnly === true;
+  const isThemeSettingsOnly = safeData.themeSettingsOnly === true;
+  delete safeData.themeVisualOnly;
+  delete safeData.themeSettingsOnly;
+
   const currentTheme = parseJsonObject(currentStore.themeConfig) || {};
 
   if (safeData.themeConfig !== undefined) {
     const incomingTheme = parseJsonObject(safeData.themeConfig) || {};
+    let mergedTheme: Record<string, any> = incomingTheme;
+
+    if (isThemeVisualOnly) {
+      // Theme Builder updates ONLY visual styling fields and MUST NEVER overwrite profile, bio, portfolio, or store settings
+      mergedTheme = {
+        ...currentTheme,
+        ...(incomingTheme.presetId !== undefined ? { presetId: incomingTheme.presetId } : {}),
+        ...(incomingTheme.colors !== undefined ? { colors: incomingTheme.colors } : {}),
+        ...(incomingTheme.typography !== undefined ? { typography: incomingTheme.typography } : {}),
+        ...(incomingTheme.layout !== undefined ? { layout: incomingTheme.layout } : {}),
+        ...(incomingTheme.sections !== undefined ? { sections: incomingTheme.sections } : {}),
+        ...(incomingTheme.bannerFit !== undefined ? { bannerFit: incomingTheme.bannerFit } : {}),
+        ...(safeData.banner !== undefined && incomingTheme.bannerUrl !== undefined ? { bannerUrl: incomingTheme.bannerUrl } : {}),
+      };
+    } else if (isThemeSettingsOnly) {
+      // Settings updates profile/policy/merchant settings while preserving Theme Builder styling (colors, fonts, layout, sections)
+      const currentColors = parseJsonObject(currentTheme.colors) || {};
+      const nextPrimaryColor =
+        typeof safeData.primaryColor === 'string' && safeData.primaryColor !== currentStore.primaryColor
+          ? safeData.primaryColor
+          : (currentColors.primary || incomingTheme?.colors?.primary || currentStore.primaryColor);
+
+      mergedTheme = {
+        ...currentTheme,
+        ...incomingTheme,
+        ...(currentTheme.presetId !== undefined ? { presetId: currentTheme.presetId } : {}),
+        ...(currentTheme.typography !== undefined ? { typography: currentTheme.typography } : {}),
+        ...(currentTheme.layout !== undefined ? { layout: currentTheme.layout } : {}),
+        colors: {
+          ...currentColors,
+          ...(nextPrimaryColor ? { primary: nextPrimaryColor } : {}),
+        },
+        ...(safeData.banner === currentStore.banner && currentTheme.sections !== undefined
+          ? { sections: currentTheme.sections }
+          : {}),
+      };
+    }
+
     // Preserve offers & sidebar visibility managed exclusively by offer actions
     if (currentTheme.offers !== undefined) {
-      incomingTheme.offers = currentTheme.offers;
+      mergedTheme.offers = currentTheme.offers;
     }
     if (currentTheme.offersSidebarEnabled !== undefined) {
-      incomingTheme.offersSidebarEnabled = currentTheme.offersSidebarEnabled;
+      mergedTheme.offersSidebarEnabled = currentTheme.offersSidebarEnabled;
     }
 
     if (!isSuperAdmin) {
@@ -524,20 +610,20 @@ async function sanitizeMerchantStoreUpdateData(currentStore: any, rawData: any, 
       const canLegal = isStoreFeatureAllowed(parsedCurrentStore, plans, 'legal_pages');
 
       if (currentTheme.permissions !== undefined) {
-        incomingTheme.permissions = currentTheme.permissions;
+        mergedTheme.permissions = currentTheme.permissions;
       } else {
-        delete incomingTheme.permissions;
+        delete mergedTheme.permissions;
       }
       if (currentTheme.pendingPlanUpgrade !== undefined) {
-        incomingTheme.pendingPlanUpgrade = currentTheme.pendingPlanUpgrade;
+        mergedTheme.pendingPlanUpgrade = currentTheme.pendingPlanUpgrade;
       } else {
-        delete incomingTheme.pendingPlanUpgrade;
+        delete mergedTheme.pendingPlanUpgrade;
       }
       if (!canLegal) {
         if (currentTheme.legalPages !== undefined) {
-          incomingTheme.legalPages = currentTheme.legalPages;
+          mergedTheme.legalPages = currentTheme.legalPages;
         } else {
-          delete incomingTheme.legalPages;
+          delete mergedTheme.legalPages;
         }
       }
       if (!canMarketing && safeData.marketingPixels !== undefined) {
@@ -545,7 +631,7 @@ async function sanitizeMerchantStoreUpdateData(currentStore: any, rawData: any, 
       }
     }
 
-    safeData.themeConfig = JSON.stringify(incomingTheme);
+    safeData.themeConfig = JSON.stringify(mergedTheme);
   } else if (!isSuperAdmin && safeData.marketingPixels !== undefined) {
     const plans = await getPlansAction();
     const parsedCurrentStore = {
@@ -603,6 +689,8 @@ export async function updateStoreAction(storeId: string, data: any) {
       if (updateOperations.length > 0) {
         await prisma.$transaction(updateOperations);
         invalidateCachedProducts(storeId);
+        void distributedCacheDelete('products', [storeId]);
+        void purgeNetlifyCacheTags([`products-${storeId}`, 'products-all']);
       }
     }
 
@@ -611,6 +699,8 @@ export async function updateStoreAction(storeId: string, data: any) {
       data: safeData,
     });
     storeCache.clear();
+    await invalidateStoreCache(updatedStore.slug);
+    await invalidateStoreCache(updatedStore.id);
     revalidatePath('/seenayhq7x');
     revalidatePath(`/merchant/${updatedStore.slug}`, 'layout');
     revalidatePath(`/merchant/${updatedStore.slug}/settings`);

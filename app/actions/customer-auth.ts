@@ -11,6 +11,7 @@ import {
   createOtpChallengeToken,
   verifyOtpChallengeToken,
 } from '@/lib/session';
+import { enforceServerRateLimit } from '@/lib/rate-limit';
 
 const googleClient = new OAuth2Client(process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID);
 
@@ -51,6 +52,14 @@ export async function registerCustomerAction(storeId: string, name: string, emai
     if (!cleanName || (!cleanEmail && !cleanPhone)) {
       return { success: false, error: 'الاسم ورقم الهاتف أو الإيميل مطلوبة' };
     }
+
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:customer:register',
+      identifierSuffix: storeId,
+      maxRequests: 12,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
     if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { success: false, error: 'يرجى إدخال بريد إلكتروني صحيح' };
     }
@@ -131,6 +140,14 @@ export async function loginCustomerAction(storeId: string, emailOrPhone: string,
       return { success: false, error: 'يرجى إدخال البريد الإلكتروني أو رقم الهاتف' };
     }
     const normalizedEmail = cleanInput.includes('@') ? cleanInput.toLowerCase() : cleanInput;
+
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:customer:login',
+      identifierSuffix: `${storeId}:${normalizedEmail}`,
+      maxRequests: 15,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
 
     const customer = await prisma.customer.findFirst({
       where: {
@@ -241,6 +258,13 @@ export async function customerForgotPasswordAction(storeId: string, email: strin
   try {
     const cleanEmail = email?.trim().toLowerCase() || '';
     if (!cleanEmail) return { success: false, error: 'يرجى إدخال البريد الإلكتروني' };
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:otp:send',
+      identifierSuffix: `${storeId}:${cleanEmail}`,
+      maxRequests: 6,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
     const customer = await prisma.customer.findFirst({
       where: {
         storeId,
@@ -323,6 +347,13 @@ export async function sendCustomerVerificationCodeAction(emailOrPhone: string, n
   try {
     const cleanTarget = emailOrPhone?.trim() || '';
     const normalizedTarget = cleanTarget.includes('@') ? cleanTarget.toLowerCase() : cleanTarget;
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:otp:send',
+      identifierSuffix: normalizedTarget,
+      maxRequests: 6,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
     const code = Math.floor(1000 + Math.random() * 9000).toString();
     const challenge = await createOtpChallengeToken(normalizedTarget, code, 600);
 
@@ -364,6 +395,13 @@ export async function verifyCustomerOtpAction(emailOrPhone: string, code: string
   try {
     const cleanTarget = emailOrPhone?.trim() || '';
     const normalizedTarget = cleanTarget.includes('@') ? cleanTarget.toLowerCase() : cleanTarget;
+    const rl = await enforceServerRateLimit({
+      scope: 'auth:otp:verify',
+      identifierSuffix: normalizedTarget,
+      maxRequests: 10,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) return { success: false, error: rl.error };
     const challengeToken = cookies().get(CUSTOMER_OTP_COOKIE)?.value;
     const valid = await verifyOtpChallengeToken(challengeToken, normalizedTarget, code);
     if (!valid) {

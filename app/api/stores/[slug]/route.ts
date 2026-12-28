@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth, requireStoreOwner } from '@/app/actions/auth';
 import { invalidateStoreCache } from '@/app/actions/store';
+import { buildNetlifyCacheHeaders } from '@/lib/distributed-cache';
 
 // GET /api/stores/[slug] - Public storefront data (strips apiKeys & private customer orders)
 export async function GET(
@@ -28,21 +29,30 @@ export async function GET(
 
     const { apiKeys: _omitApiKeys, ...safeStore } = store;
 
-    return NextResponse.json({
-      ...safeStore,
-      customRates: JSON.parse(store.customRates || '{}'),
-      paymentAccounts: JSON.parse(store.paymentAccounts || '[]'),
-      shippingMethods: JSON.parse(store.shippingMethods || '[]'),
-      products: store.products.map((p) => ({
-        ...p,
-        images: JSON.parse(p.images || '[]'),
-        tags: JSON.parse(p.tags || '[]'),
-        variants: p.variants.map((v) => ({
-          ...v,
-          attributes: JSON.parse(v.attributes || '{}'),
+    return NextResponse.json(
+      {
+        ...safeStore,
+        customRates: JSON.parse(store.customRates || '{}'),
+        paymentAccounts: JSON.parse(store.paymentAccounts || '[]'),
+        shippingMethods: JSON.parse(store.shippingMethods || '[]'),
+        products: store.products.map((p) => ({
+          ...p,
+          images: JSON.parse(p.images || '[]'),
+          tags: JSON.parse(p.tags || '[]'),
+          variants: p.variants.map((v) => ({
+            ...v,
+            attributes: JSON.parse(v.attributes || '{}'),
+          })),
         })),
-      })),
-    });
+      },
+      {
+        headers: buildNetlifyCacheHeaders({
+          sMaxAgeSec: 20,
+          staleWhileRevalidateSec: 90,
+          tags: ['stores-directory', `store-${store.slug}`, `store-id-${store.id}`],
+        }),
+      }
+    );
   } catch (error) {
     console.error('Error fetching store by slug:', error);
     return NextResponse.json({ error: 'Failed to fetch store' }, { status: 500 });

@@ -5,6 +5,11 @@ import { headers } from 'next/headers';
 import { getIpLocation } from '@/lib/geo';
 import { requireSuperAdmin } from '@/app/actions/auth';
 import { invalidateBlockedIpCache } from '@/lib/server-cache';
+import { getBlobStorageBackendInfo } from '@/lib/blob-storage';
+import { getCacheBackendInfo } from '@/lib/distributed-cache';
+import { getQueueBackendInfo } from '@/lib/async-queue';
+import { getAiCircuitSnapshot } from '@/lib/ai-resilience';
+import { getObservabilityMetricsSnapshot } from '@/lib/observability';
 
 /**
  * Log a system action
@@ -125,5 +130,88 @@ export async function unblockIPAction(id: string) {
   } catch (error) {
     console.error('Failed to unblock IP:', error);
     return { success: false, error: 'حدث خطأ أثناء إلغاء الحظر' };
+  }
+}
+
+export async function getObservabilitySnapshotAction() {
+  noStore();
+  try {
+    await requireSuperAdmin();
+
+    const dbStart = Date.now();
+    await prisma.$queryRaw`SELECT 1`;
+    const dbLatencyMs = Date.now() - dbStart;
+
+    const now = new Date();
+    const last24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+    const [
+      activeRateLimitCount,
+      digitalAssetRowsCount,
+      recentOpsLogs,
+      failedLogins24h,
+      slowOps24h,
+      aiAlerts24h,
+      jobFailures24h,
+    ] = await Promise.all([
+      prisma.rateLimitEntry.count({ where: { expiresAt: { gt: now } } }),
+      prisma.siteContent.count({ where: { group: 'digital_assets' } }),
+      prisma.systemLog.findMany({
+        where: {
+          action: {
+            in: [
+              'SLOW_OPERATION',
+              'AI_CIRCUIT_TRIP',
+              'AI_PROVIDER_FAILOVER',
+              'BACKGROUND_JOB_FAILED',
+              'API_ERROR',
+              'STORAGE_FALLBACK',
+            ],
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+      }),
+      prisma.systemLog.count({
+        where: { action: 'ADMIN_LOGIN_FAILED', createdAt: { gte: last24h } },
+      }),
+      prisma.systemLog.count({
+        where: { action: 'SLOW_OPERATION', createdAt: { gte: last24h } },
+      }),
+      prisma.systemLog.count({
+        where: {
+          action: { in: ['AI_CIRCUIT_TRIP', 'AI_PROVIDER_FAILOVER'] },
+          createdAt: { gte: last24h },
+        },
+      }),
+      prisma.systemLog.count({
+        where: { action: 'BACKGROUND_JOB_FAILED', createdAt: { gte: last24h } },
+      }),
+    ]);
+
+    return {
+      success: true,
+      data: {
+        dbConnected: true,
+        dbLatencyMs,
+        storage: getBlobStorageBackendInfo(),
+        cache: getCacheBackendInfo(),
+        queue: getQueueBackendInfo(),
+        aiCircuits: getAiCircuitSnapshot(),
+        metrics: getObservabilityMetricsSnapshot(),
+        stats: {
+          activeRateLimitCount,
+          digitalAssetRowsCount,
+          failedLogins24h,
+          slowOps24h,
+          aiAlerts24h,
+          jobFailures24h,
+        },
+        recentOpsLogs,
+      },
+    };
+  } catch (error) {
+    console.error('Failed to build observability snapshot:', error);
+    return { success: false, error: 'تعذر جلب مؤشرات المراقبة والأداء' };
   }
 }

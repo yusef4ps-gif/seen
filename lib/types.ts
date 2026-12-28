@@ -215,7 +215,9 @@ export interface StoreFeaturePermissions {
 export interface ThemeConfig {
   presetId: 'fashion-luxury' | 'tech-modern' | 'yemen-roastery' | 'minimal-clean' | 'perfume-beauty' | 'sweets-delights' | 'service-expert' | string;
   storeType?: 'PHYSICAL' | 'SERVICE' | 'DIGITAL';
+  allowDigitalProducts?: boolean;
   professionalTitle?: string;
+  providerBio?: string;
   bio?: string;
   bannerUrl?: string;
   bannerFit?: 'uncropped' | 'cover_top' | 'cover_center';

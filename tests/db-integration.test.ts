@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import 'dotenv/config';
 import { prisma } from '../lib/prisma';
 import { isStoreFeatureAllowed } from '../lib/store-permissions';
+import { createAuthoritativeOrder } from '../lib/order-processor';
+import { buildRateLimitKey, consumeRateLimit } from '../lib/rate-limit';
+
+test.after(async () => {
+  await prisma.$disconnect();
+});
 
 const TEST_PREFIX = `__audit_test_${Date.now()}`;
 
@@ -140,6 +146,182 @@ test('DB integration: full store -> product -> variant -> coupon -> order -> ret
     if (ownerId) {
       await prisma.user.delete({ where: { id: ownerId } }).catch(() => {});
     }
-    await prisma.$disconnect();
+  }
+});
+
+test('DB integration: concurrent idempotency prevents duplicate orders, prevents oversell, and enforces Postgres rate limits', async () => {
+  const uniquePrefix = `__atomic_rl_test_${Date.now()}`;
+  let storeId: string | null = null;
+  let ownerId: string | null = null;
+  const rlScope = `${uniquePrefix}_scope`;
+  const rlId = 'client_127';
+
+  try {
+    const owner = await prisma.user.create({
+      data: {
+        name: 'Concurrency Owner',
+        email: `${uniquePrefix}@example.test`,
+        phone: '779990001',
+        password: '$2b$10$syntheticHashValueForIntegrationTestingOnly123456',
+        role: 'STORE_OWNER',
+        status: 'active',
+      },
+    });
+    ownerId = owner.id;
+
+    const store = await prisma.store.create({
+      data: {
+        slug: `${uniquePrefix}-store`,
+        name: 'Concurrency Store',
+        phone: '779990001',
+        email: '',
+        baseCurrency: 'SAR',
+        ownerId: owner.id,
+        planTier: 'pro',
+        planStatus: 'active',
+      },
+    });
+    storeId = store.id;
+
+    const limitedProduct = await prisma.product.create({
+      data: {
+        storeId: store.id,
+        name: 'Limited Item',
+        category: 'اختبار',
+        price: 50,
+        baseCurrency: 'SAR',
+        stock: 3,
+      },
+    });
+
+    const singleCoupon = await prisma.coupon.create({
+      data: {
+        storeId: store.id,
+        code: `${uniquePrefix}_ONCE`.toUpperCase(),
+        discount: 10,
+        type: 'fixed',
+        maxUses: 1,
+      },
+    });
+
+    // 1. Concurrent identical idempotencyKey -> creates ONLY 1 order, decrements stock once (3 -> 1), increments coupon once
+    const sharedKey = `idk_${uniquePrefix}_same`;
+    const [r1, r2] = await Promise.all([
+      createAuthoritativeOrder({
+        storeId: store.id,
+        idempotencyKey: sharedKey,
+        customerName: 'Idempotent Shopper',
+        customerPhone: '771112223',
+        deliveryType: 'pickup',
+        items: [{ productId: limitedProduct.id, quantity: 2 }],
+        couponCode: singleCoupon.code,
+        skipDigitalOwnershipDedupe: true,
+      }),
+      createAuthoritativeOrder({
+        storeId: store.id,
+        idempotencyKey: sharedKey,
+        customerName: 'Idempotent Shopper',
+        customerPhone: '771112223',
+        deliveryType: 'pickup',
+        items: [{ productId: limitedProduct.id, quantity: 2 }],
+        couponCode: singleCoupon.code,
+        skipDigitalOwnershipDedupe: true,
+      }),
+    ]);
+
+    assert.equal(r1.success, true);
+    assert.equal(r2.success, true);
+    assert.equal(r1.order.id, r2.order.id);
+    assert.ok(r1.idempotentReplay || r2.idempotentReplay);
+    assert.equal(r1.order.total, 90); // (2 * 50) - 10
+
+    const ordersAfterReplay = await prisma.order.count({ where: { storeId: store.id } });
+    assert.equal(ordersAfterReplay, 1);
+
+    const productAfterReplay = await prisma.product.findUnique({ where: { id: limitedProduct.id } });
+    assert.equal(productAfterReplay?.stock, 1);
+
+    const couponAfterReplay = await prisma.coupon.findUnique({ where: { id: singleCoupon.id } });
+    assert.equal(couponAfterReplay?.usageCount, 1);
+
+    // 2. Concurrent oversell guard on last remaining unit (stock = 1, two buyers buy qty = 1 concurrently)
+    const [race1, race2] = await Promise.all([
+      createAuthoritativeOrder({
+        storeId: store.id,
+        idempotencyKey: `idk_${uniquePrefix}_raceA`,
+        customerName: 'Buyer A',
+        customerPhone: '770000001',
+        deliveryType: 'pickup',
+        items: [{ productId: limitedProduct.id, quantity: 1 }],
+        skipDigitalOwnershipDedupe: true,
+      }),
+      createAuthoritativeOrder({
+        storeId: store.id,
+        idempotencyKey: `idk_${uniquePrefix}_raceB`,
+        customerName: 'Buyer B',
+        customerPhone: '770000002',
+        deliveryType: 'pickup',
+        items: [{ productId: limitedProduct.id, quantity: 1 }],
+        skipDigitalOwnershipDedupe: true,
+      }),
+    ]);
+
+    const raceSuccesses = [race1, race2].filter((r) => r.success);
+    const raceFailures = [race1, race2].filter((r) => !r.success);
+    assert.equal(raceSuccesses.length, 1);
+    assert.equal(raceFailures.length, 1);
+
+    const finalProduct = await prisma.product.findUnique({ where: { id: limitedProduct.id } });
+    assert.equal(finalProduct?.stock, 0);
+
+    // 2b. Authoritative shipping conversion: 3000 YER_ADEN delivery fee converted cleanly to SAR (not raw 3000 SAR)
+    await prisma.store.update({
+      where: { id: store.id },
+      data: {
+        shippingMethods: JSON.stringify([
+          { id: 'ship-1', name: 'توصيل محلي', cost: 3000, currency: 'YER_ADEN', isActive: true },
+        ]),
+      },
+    });
+    await prisma.product.update({ where: { id: limitedProduct.id }, data: { stock: 2 } });
+
+    const deliveryRes = await createAuthoritativeOrder({
+      storeId: store.id,
+      idempotencyKey: `idk_${uniquePrefix}_ship`,
+      customerName: 'Delivery Shopper',
+      customerPhone: '770000003',
+      deliveryType: 'delivery',
+      currency: 'SAR',
+      items: [{ productId: limitedProduct.id, quantity: 1 }],
+      skipDigitalOwnershipDedupe: true,
+    });
+    assert.equal(deliveryRes.success, true);
+    assert.ok(
+      deliveryRes.order.shippingCost > 5 && deliveryRes.order.shippingCost < 10,
+      `Expected ~5.89 SAR shipping, got ${deliveryRes.order.shippingCost}`
+    );
+    assert.equal(
+      deliveryRes.order.total,
+      Math.round((50 + deliveryRes.order.shippingCost) * 100) / 100
+    );
+
+    // 3. Distributed PostgreSQL rate limit verification
+    const rl1 = await consumeRateLimit({ scope: rlScope, identifier: rlId, maxRequests: 2, windowMs: 30_000 });
+    const rl2 = await consumeRateLimit({ scope: rlScope, identifier: rlId, maxRequests: 2, windowMs: 30_000 });
+    const rl3 = await consumeRateLimit({ scope: rlScope, identifier: rlId, maxRequests: 2, windowMs: 30_000 });
+    assert.equal(rl1.allowed, true);
+    assert.equal(rl2.allowed, true);
+    assert.equal(rl3.allowed, false);
+    assert.ok(rl3.retryAfterSeconds >= 1);
+  } finally {
+    await prisma.rateLimitEntry
+      .deleteMany({ where: { key: buildRateLimitKey(rlScope, rlId) } })
+      .catch(() => {});
+    if (storeId) {
+      await prisma.store.delete({ where: { id: storeId } }).catch(() => {});
+    }
+    if (ownerId) {
+      await prisma.user.delete({ where: { id: ownerId } }).catch(() => {});
+    }
   }
 });

@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import path from 'path';
 import crypto from 'crypto';
-import prisma from '@/lib/prisma';
 import {
   ALLOWED_UPLOAD_EXTENSIONS,
   CANONICAL_MIME_BY_EXT,
@@ -9,11 +8,32 @@ import {
   MAX_IMAGE_UPLOAD_BYTES,
   isDocumentExtension,
 } from '@/lib/digital-assets';
+import { enforceServerRateLimit } from '@/lib/rate-limit';
+import { saveDigitalAsset } from '@/lib/blob-storage';
+import { measureOperation, recordOperationalEvent } from '@/lib/observability';
+import { toSafeClientError } from '@/lib/security-utils';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
+    const rl = await enforceServerRateLimit({
+      scope: 'upload:file',
+      maxRequests: 60,
+      windowMs: 10 * 60 * 1000,
+      headersLike: req.headers,
+      errorMessage: 'تم تجاوز الحد المسموح لرفع الملفات مؤقتاً. يرجى الانتظار قليلاً.',
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { success: false, error: rl.error },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(rl.retryAfterSeconds) },
+        }
+      );
+    }
+
     const formData = await req.formData();
     const file = formData.get('file') as File | null;
 
@@ -57,24 +77,22 @@ export async function POST(req: NextRequest) {
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
 
-    // Persist uploaded file in PostgreSQL (survives serverless cold starts on Netlify & local runs)
     const assetId = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
     const canonicalMime = CANONICAL_MIME_BY_EXT[ext] || rawMime || 'application/octet-stream';
 
-    await prisma.siteContent.create({
-      data: {
-        key: `digital_asset_${assetId}`,
-        group: 'digital_assets',
-        label: file.name,
-        value: JSON.stringify({
+    const saved = await measureOperation(
+      'upload:save_asset',
+      () =>
+        saveDigitalAsset({
+          assetId,
           fileName: file.name,
           ext,
           mimeType: canonicalMime,
           size: file.size,
-          dataBase64: buffer.toString('base64'),
+          buffer,
         }),
-      },
-    });
+      { slowThresholdMs: 2500, metadata: { ext, size: file.size } }
+    );
 
     const publicUrl = `/api/digital/${assetId}`;
 
@@ -83,9 +101,19 @@ export async function POST(req: NextRequest) {
       url: publicUrl,
       fileName: file.name,
       fileSize: file.size,
+      storage: saved.storage,
     });
   } catch (error: any) {
     console.error('File upload error:', error);
-    return NextResponse.json({ success: false, error: error.message || 'فشل رفع الملف' }, { status: 500 });
+    recordOperationalEvent({
+      action: 'API_ERROR',
+      severity: 'error',
+      message: 'File upload endpoint error',
+      metadata: { scope: 'POST /api/upload', error: error?.message || String(error) },
+    }).catch(() => {});
+    return NextResponse.json(
+      { success: false, error: toSafeClientError(error, 'فشل رفع الملف، يرجى المحاولة مرة أخرى.') },
+      { status: 500 }
+    );
   }
 }

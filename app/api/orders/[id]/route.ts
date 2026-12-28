@@ -1,48 +1,53 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth, requireStoreOwner } from '@/app/actions/auth';
-import { getCurrentCustomerAction } from '@/app/actions/customer-auth';
+import { enforceServerRateLimit } from '@/lib/rate-limit';
+import { authorizeOrderAccess, isSequentialOrderNumberLookup } from '@/lib/order-auth';
 
-// GET /api/orders/[id] - Protected: owner, admin, or matching customer/phone
+// GET /api/orders/[id] - Protected: owner, admin, or authenticated owning customer / exact guest phone match
 export async function GET(
   request: Request,
   { params }: { params: { id: string } }
 ) {
   try {
+    const rl = await enforceServerRateLimit({
+      scope: 'order:lookup',
+      maxRequests: 25,
+      windowMs: 10 * 60 * 1000,
+      headersLike: request.headers,
+      errorMessage: 'تم تجاوز الحد المسموح للاستعلام عن الطلبات. يرجى الانتظار قليلاً.',
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: rl.error },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(rl.retryAfterSeconds) },
+        }
+      );
+    }
+
     const { id } = params;
     const { searchParams } = new URL(request.url);
     const phoneParam = searchParams.get('phone');
+    const sequentialLookup = isSequentialOrderNumberLookup(id);
 
     const order = await prisma.order.findFirst({
-      where: {
-        OR: [{ id }, { orderNumber: id }],
-      },
+      where: sequentialLookup
+        ? { orderNumber: id }
+        : { OR: [{ id }, { orderNumber: id }] },
     });
 
     if (!order) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }
 
-    let authorized = false;
-    try {
-      await requireStoreOwner(order.storeId);
-      authorized = true;
-    } catch {}
+    const access = await authorizeOrderAccess(order, {
+      guestPhone: phoneParam,
+      allowGuestPhoneMatch: !sequentialLookup,
+    });
 
-    if (!authorized) {
-      const customer = await getCurrentCustomerAction();
-      if (customer && order.customerId && customer.customerId === order.customerId) {
-        authorized = true;
-      } else if (phoneParam && order.customerPhone) {
-        const cleanQuery = phoneParam.replace(/[^0-9]/g, '');
-        const cleanOrderPhone = order.customerPhone.replace(/[^0-9]/g, '');
-        if (cleanQuery.length >= 6 && cleanOrderPhone.endsWith(cleanQuery)) {
-          authorized = true;
-        }
-      }
-    }
-
-    if (!authorized) {
+    if (!access.authorized || (sequentialLookup && access.actor !== 'owner')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

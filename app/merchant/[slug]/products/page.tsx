@@ -262,6 +262,7 @@ export default function MerchantProductsPage() {
   );
 
   const allowDigitalProducts = (() => {
+    if (!isServiceStore) return false;
     try {
       const cfg = typeof store?.themeConfig === 'string' ? JSON.parse(store.themeConfig) : (store?.themeConfig || {});
       return cfg?.allowDigitalProducts !== false;
@@ -649,16 +650,18 @@ export default function MerchantProductsPage() {
             </button>
           )}
 
-          {/* زر إضافة استشارة 🗓️ بجوار زر إضافة خدمة جديدة */}
-          <button
-            type="button"
-            onClick={handleOpenConsultationModal}
-            className="px-4 py-2.5 rounded-xl font-bold text-xs bg-amber-600 hover:bg-amber-500 text-white transition-all shadow-md shadow-amber-600/25 flex items-center justify-center gap-2 active:scale-95 shrink-0"
-            title="إضافة استشارة جديدة وتحديد عدد الجلسات والمدة والسعر"
-          >
-            <CalendarCheck className="w-4 h-4" />
-            <span>إضافة استشارة 🗓️</span>
-          </button>
+          {/* زر إضافة استشارة 🗓️ يظهر حصراً في منصات الخدمات والاستشارات */}
+          {isServiceStore && (
+            <button
+              type="button"
+              onClick={handleOpenConsultationModal}
+              className="px-4 py-2.5 rounded-xl font-bold text-xs bg-amber-600 hover:bg-amber-500 text-white transition-all shadow-md shadow-amber-600/25 flex items-center justify-center gap-2 active:scale-95 shrink-0"
+              title="إضافة استشارة جديدة وتحديد عدد الجلسات والمدة والسعر"
+            >
+              <CalendarCheck className="w-4 h-4" />
+              <span>إضافة استشارة 🗓️</span>
+            </button>
+          )}
 
           {/* زر إضافة خدمة جديدة أو منتج جديد */}
           <button
@@ -948,8 +951,8 @@ export default function MerchantProductsPage() {
                 />
               </div>
 
-              {/* Consultation Sessions Configuration */}
-              {(isConsultation || isServiceStore) && (
+              {/* Consultation Sessions Configuration (Service stores only) */}
+              {isServiceStore && (
                 <div className="p-4 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/50 space-y-3.5">
                   <div className="flex items-center justify-between pb-2 border-b border-amber-200/60 dark:border-amber-800/40">
                     <div className="flex items-center gap-2">
@@ -1270,7 +1273,7 @@ export default function MerchantProductsPage() {
                   <input
                     type="text"
                     required
-                    placeholder={isServiceStore ? "مثال: استشارات قانونية، جلسات تدريب" : "مثال: جوالات، عطور، لابتوبات"}
+                    placeholder={isServiceStore ? "مثال: استشارات قانونية، استشارات تسويقية" : "مثال: جوالات، عطور، لابتوبات"}
                     value={mainCategory}
                     onChange={(e) => setMainCategory(e.target.value)}
                     className="w-full px-3 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none"
@@ -1341,8 +1344,8 @@ export default function MerchantProductsPage() {
                 label={isServiceStore ? "صورة معبرة أو بنر تعريفي للخدمة" : "صورة المنتج الرئيسية (سحب وإفلات أو اختيار من الجهاز)"}
               />
 
-              {/* Digital Delivery / PDF Attachment Section (Rendered only if enabled in settings) */}
-              {allowDigitalProducts && (
+              {/* Digital Delivery / PDF Attachment Section (Rendered only for service/digital stores when enabled) */}
+              {isServiceStore && allowDigitalProducts && (
                 <div className="p-4 rounded-2xl bg-teal-50/60 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/60 space-y-3.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">

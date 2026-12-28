@@ -8,6 +8,7 @@ import {
   Target, ShieldCheck, Sparkles, X, Share2, Globe, Linkedin
 } from 'lucide-react';
 import { Store, CurrencyCode, PaymentAccountConfig, ShippingMethod, PortfolioItem, SubscriptionPlan } from '@/lib/types';
+import { formatCurrency } from '@/lib/currency-engine';
 import { getStoreBySlugAction, updateStoreAction, getPlansAction } from '@/app/actions/store';
 import { getSiteContentAction } from '@/app/actions/content';
 import { isAiAllowedForStore, isAiPlanAllowedForStore } from '@/lib/ai-access';
@@ -16,12 +17,14 @@ import { updateMerchantCredentialsAction, getMerchantUserAction } from '@/app/ac
 import { generateApiKeyAction, getApiKeysAction, deleteApiKeyAction } from '@/app/actions/apiKey';
 import { generateLegalPageAction } from '@/app/actions/ai';
 import { storeEngine } from '@/lib/store-engine';
+import { useMerchantStore } from '@/components/MerchantStoreContext';
 import PortfolioManager from '@/components/PortfolioManager';
 import toast from 'react-hot-toast';
 
 export default function MerchantSettingsPage() {
   const params = useParams();
   const slug = params.slug as string;
+  const { setStore: setLayoutStore } = useMerchantStore();
 
   const [store, setStore] = useState<Store | null>(null);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
@@ -268,6 +271,8 @@ export default function MerchantSettingsPage() {
               }
               if (parsed.allowDigitalProducts !== undefined) {
                 setAllowDigitalProducts(parsed.allowDigitalProducts);
+              } else {
+                setAllowDigitalProducts(parsed.storeType === 'SERVICE' || parsed.storeType === 'DIGITAL');
               }
               if (parsed.professionalTitle) setProfessionalTitle(parsed.professionalTitle);
               if (parsed.providerBio) setProviderBio(parsed.providerBio);
@@ -358,10 +363,11 @@ export default function MerchantSettingsPage() {
     if (!store) return;
     
     const currentThemeConfig = parseJsonObject(store.themeConfig) || {};
-    
-    // If banner is updated, also synchronize hero_slider section slides so Theme Builder and Storefront stay in sync
+    const bannerWasChanged = banner !== (store.banner || '');
+
+    // Synchronize hero_slider only when the banner actually changed in settings
     let syncedSections = currentThemeConfig.sections;
-    if (banner && Array.isArray(syncedSections)) {
+    if (bannerWasChanged && banner && Array.isArray(syncedSections)) {
       syncedSections = syncedSections.map((sec: any) => {
         if (sec.type === 'hero_slider') {
           return {
@@ -420,6 +426,7 @@ export default function MerchantSettingsPage() {
       shippingMethods: JSON.stringify(shippingMethods),
       socialLinks: JSON.stringify(socialLinks),
       themeConfig: JSON.stringify(updatedThemeConfig),
+      themeSettingsOnly: true,
     };
     if (canUseMarketingPixels) {
       updatePayload.marketingPixels = JSON.stringify(marketingPixels);
@@ -429,6 +436,7 @@ export default function MerchantSettingsPage() {
 
     if (res.success && res.store) {
       setStore(res.store as any);
+      setLayoutStore(res.store as any);
       try {
         storeEngine.updateStore(store.id, res.store as any);
         if (typeof window !== 'undefined') {
@@ -494,23 +502,28 @@ export default function MerchantSettingsPage() {
   };
 
   const handleAddShippingMethod = () => {
-    const newName = prompt('أدخل اسم شركة/منطقة التوصيل:');
-    if (!newName) return;
-    const newCostStr = prompt('أدخل تكلفة التوصيل (رقم، مثلا 500 أو 0 للمجاني):', '0');
-    const newCost = parseFloat(newCostStr || '0') || 0;
-    
     setShippingMethods([
       ...shippingMethods,
       {
         id: `ship_${Date.now()}`,
-        name: newName,
-        cost: newCost,
-        currency: baseCurrency,
+        name: 'توصيل محلي',
+        cost: 0,
+        currency: baseCurrency || 'YER_ADEN',
         estimatedDelivery: '1-2 أيام',
         isActive: true,
         isPickup: false
       }
     ]);
+  };
+
+  const handleUpdateShippingField = (
+    id: string,
+    field: 'name' | 'cost' | 'currency' | 'estimatedDelivery' | 'isPickup',
+    value: any
+  ) => {
+    setShippingMethods(
+      shippingMethods.map((m) => (m.id === id ? { ...m, [field]: value } : m))
+    );
   };
 
   const handleRemovePaymentMethod = (id: string) => {
@@ -732,7 +745,8 @@ export default function MerchantSettingsPage() {
                   </select>
                 </div>
 
-                {/* Optional Digital Products Support */}
+                {/* Optional Digital Products Support (Service / Digital stores only) */}
+                {(storeType === 'SERVICE' || storeType === 'DIGITAL') && (
                 <div className="pt-2 flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
                   <div>
                     <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
@@ -752,6 +766,7 @@ export default function MerchantSettingsPage() {
                     <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-600"></div>
                   </label>
                 </div>
+                )}
               </div>
             </div>
 
@@ -1503,28 +1518,86 @@ export default function MerchantSettingsPage() {
             </div>
 
             <div className="space-y-3">
-              {shippingMethods.map((m, idx) => (
-                <div key={m.id} className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${m.isActive !== false ? 'border-brand-200 dark:border-brand-800 bg-slate-50 dark:bg-slate-800/40' : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/20 opacity-60'}`}>
-                  <div>
-                    <div className="font-bold text-slate-900 dark:text-white">{m.name}</div>
-                    <div className="text-[11px] text-slate-500">{m.estimatedDelivery}</div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="font-bold text-brand-600 dark:text-brand-400">
-                      {m.cost === 0 ? 'مجاني / استلام فرع' : `${m.cost.toLocaleString()} ر.ي`}
+              {shippingMethods.map((m) => {
+                const shipCurrency = (m.currency || baseCurrency || 'YER_ADEN') as CurrencyCode;
+                return (
+                <div key={m.id} className={`p-4 rounded-2xl border space-y-3 text-xs ${m.isActive !== false ? 'border-brand-200 dark:border-brand-800 bg-slate-50 dark:bg-slate-800/40' : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/20 opacity-65'}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={m.isActive !== false}
+                          onChange={() => handleToggleShipping(m.id)}
+                          className="sr-only peer"
+                        />
+                        <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-600"></div>
+                      </label>
+                      <span className="font-bold text-slate-900 dark:text-white">{m.name || 'وسيلة توصيل'}</span>
                     </div>
-                    {true && (
+                    <div className="flex items-center gap-2">
+                      <span className="font-black text-brand-600 dark:text-brand-400">
+                        {m.cost === 0 ? (m.isPickup ? 'مجاني / استلام فرع' : 'توصيل مجاني') : formatCurrency(Number(m.cost) || 0, shipCurrency)}
+                      </span>
                       <button
                         type="button"
                         onClick={() => handleRemoveShippingMethod(m.id)}
-                        className="text-red-500 hover:bg-red-50 p-1.5 rounded-lg"
+                        className="text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 p-1.5 rounded-lg"
+                        title="حذف وسيلة التوصيل"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
-                    )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1">اسم التوصيل / المنطقة</label>
+                      <input
+                        type="text"
+                        value={m.name}
+                        onChange={(e) => handleUpdateShippingField(m.id, 'name', e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1">التكلفة</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        dir="ltr"
+                        value={m.cost}
+                        onChange={(e) => handleUpdateShippingField(m.id, 'cost', Math.max(0, parseFloat(e.target.value) || 0))}
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-mono font-bold outline-none text-left"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1">عملة التوصيل</label>
+                      <select
+                        value={shipCurrency}
+                        onChange={(e) => handleUpdateShippingField(m.id, 'currency', e.target.value as CurrencyCode)}
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold outline-none"
+                      >
+                        <option value="YER_ADEN">ريال يمني - عدن (ر.ي)</option>
+                        <option value="YER_SANAA">ريال يمني - صنعاء (ر.ي)</option>
+                        <option value="SAR">ريال سعودي (ر.س)</option>
+                        <option value="USD">دولار أمريكي ($)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1">المدة المتوقعة</label>
+                      <input
+                        type="text"
+                        value={m.estimatedDelivery}
+                        onChange={(e) => handleUpdateShippingField(m.id, 'estimatedDelivery', e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
