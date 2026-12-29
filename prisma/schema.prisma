@@ -66,6 +66,7 @@ model Coupon {
   usageCount  Int       @default(0)
   expiry      DateTime?
   isActive    Boolean   @default(true)
+  isPublic    Boolean   @default(true)
   appliesTo   String    @default("all") // JSON array of product IDs or "all"
   createdAt   DateTime  @default(now())
   store       Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)

@@ -327,6 +327,38 @@ test('DB integration: concurrent idempotency prevents duplicate orders, prevents
       Math.round((50 + deliveryRes.order.shippingCost) * 100) / 100
     );
 
+    // 2c. Private coupon visibility: hidden from public store query (`isPublic: true`), yet still valid at checkout
+    const privateCoupon = await prisma.coupon.create({
+      data: {
+        storeId: store.id,
+        code: `${uniquePrefix}_PRIVATE`.toUpperCase(),
+        discount: 20,
+        type: 'percentage',
+        maxUses: 1,
+        isActive: true,
+        isPublic: false,
+      },
+    });
+    const publicCoupons = await prisma.coupon.findMany({
+      where: { storeId: store.id, isActive: true, isPublic: true },
+    });
+    assert.equal(publicCoupons.some((c) => c.id === privateCoupon.id), false);
+
+    const privOrderRes = await createAuthoritativeOrder({
+      storeId: store.id,
+      idempotencyKey: `idk_${uniquePrefix}_priv_coupon`,
+      customerName: 'VIP Shopper',
+      customerPhone: '770000005',
+      deliveryType: 'pickup',
+      currency: 'SAR',
+      items: [{ productId: limitedProduct.id, quantity: 1 }],
+      couponCode: privateCoupon.code,
+      skipDigitalOwnershipDedupe: true,
+    });
+    assert.equal(privOrderRes.success, true);
+    assert.equal(privOrderRes.order.discount, 10); // 20% of 50 SAR
+    assert.equal(privOrderRes.order.total, 40);
+
     // 3. Distributed PostgreSQL rate limit verification
     const rl1 = await consumeRateLimit({ scope: rlScope, identifier: rlId, maxRequests: 2, windowMs: 30_000 });
     const rl2 = await consumeRateLimit({ scope: rlScope, identifier: rlId, maxRequests: 2, windowMs: 30_000 });

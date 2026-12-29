@@ -447,6 +447,16 @@ test('offers-utils: active coupons show the marquee bar even when no offers/comp
   assert.equal(activeCouponResult.shouldShowSidebar, true);
   assert.equal(activeCouponResult.activeCoupons.length, 1);
   assert.equal(activeCouponResult.activeCoupons[0].code, 'WELCOME20');
+
+  const privateOnlyCoupon = { ...activeCoupon, id: 'cp-priv', code: 'VIP99', isPublic: false };
+  const privateHiddenResult = resolveStorefrontOffersData(
+    { themeConfig: JSON.stringify({ offersSidebarEnabled: true, offers: [] }) },
+    [{ id: 'p1', price: 100 }],
+    [privateOnlyCoupon],
+    now
+  );
+  assert.equal(privateHiddenResult.shouldShowSidebar, false);
+  assert.equal(privateHiddenResult.activeCoupons.length, 0);
 });
 
 test('customer-portal-utils: classifies digital files, consultations, and file badges accurately', () => {

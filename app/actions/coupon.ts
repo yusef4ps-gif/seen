@@ -19,6 +19,7 @@ export async function getActiveStoreCouponsAction(storeId: string, forceFresh = 
       where: {
         storeId,
         isActive: true,
+        isPublic: true,
       },
       select: {
         id: true,
@@ -30,6 +31,7 @@ export async function getActiveStoreCouponsAction(storeId: string, forceFresh = 
         expiry: true,
         appliesTo: true,
         isActive: true,
+        isPublic: true,
         createdAt: true,
       },
       orderBy: { createdAt: 'desc' },
@@ -64,15 +66,17 @@ export async function createCouponAction(data: {
   maxUses: number;
   expiry?: string | null;
   appliesTo?: string;
+  isPublic?: boolean;
 }) {
   try {
     await requireStoreOwner(data.storeId);
+    const cleanCode = data.code.trim().toUpperCase();
     // Check if code already exists
     const existing = await prisma.coupon.findUnique({
       where: {
         storeId_code: {
           storeId: data.storeId,
-          code: data.code.toUpperCase()
+          code: cleanCode
         }
       }
     });
@@ -82,11 +86,14 @@ export async function createCouponAction(data: {
 
     const coupon = await prisma.coupon.create({
       data: {
-        ...data,
+        storeId: data.storeId,
+        code: cleanCode,
+        type: data.type,
         expiry: data.expiry ? new Date(data.expiry) : null,
         discount: Number(data.discount) || 0,
         maxUses: Number(data.maxUses) || 0,
-        code: data.code.toUpperCase(),
+        appliesTo: data.appliesTo || 'all',
+        isPublic: data.isPublic !== false,
       }
     });
 
@@ -110,12 +117,42 @@ export async function createCouponAction(data: {
   }
 }
 
+export async function toggleCouponVisibilityAction(
+  id: string,
+  storeId: string,
+  slug: string,
+  isPublic: boolean
+) {
+  try {
+    await requireStoreOwner(storeId);
+    const updated = await prisma.coupon.updateMany({
+      where: { id, storeId },
+      data: { isPublic: Boolean(isPublic) },
+    });
+    if (updated.count === 0) {
+      return { success: false, error: 'الكوبون غير موجود في هذا المتجر' };
+    }
+    invalidateCachedCoupons(storeId);
+    try {
+      revalidatePath(`/merchant/${slug}/coupons`, 'page');
+      revalidatePath(`/store/${slug}`, 'page');
+    } catch (e) {
+      console.warn('Revalidate error (safe to ignore):', e);
+    }
+    return { success: true };
+  } catch (error: any) {
+    console.error('Error toggling coupon visibility:', error);
+    return { success: false, error: error.message || String(error) };
+  }
+}
+
 export async function deleteCouponAction(id: string, storeId: string, slug: string) {
   try {
     await requireStoreOwner(storeId);
-    await prisma.coupon.delete({
+    await prisma.coupon.deleteMany({
       where: {
         id,
+        storeId,
       }
     });
     invalidateCachedCoupons(storeId);

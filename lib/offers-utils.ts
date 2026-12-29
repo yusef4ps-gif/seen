@@ -22,6 +22,7 @@ export interface StoreCouponItem {
   expiry?: string | Date | null;
   appliesTo?: string | null;
   isActive?: boolean;
+  isPublic?: boolean;
   createdAt?: string | Date;
 }
 
@@ -99,8 +100,8 @@ export function resolveStorefrontOffersData(
   const sidebarEnabled = config?.offersSidebarEnabled !== false;
   const rawOffers: StoreOfferItem[] = Array.isArray(config?.offers) ? config.offers : [];
   const activeOffers = rawOffers.filter((offer) => isStoreOfferCurrentlyActive(offer, effectiveNow));
-  const activeCoupons = (Array.isArray(coupons) ? coupons : []).filter((c) =>
-    isStoreCouponCurrentlyActive(c, effectiveNow)
+  const activeCoupons = (Array.isArray(coupons) ? coupons : []).filter(
+    (c) => isStoreCouponCurrentlyActive(c, effectiveNow) && c.isPublic !== false
   );
   const discountedProducts = (Array.isArray(products) ? products : []).filter(
     (p) => Number(p?.comparePrice) > Number(p?.price) && Number(p?.comparePrice) > 0
