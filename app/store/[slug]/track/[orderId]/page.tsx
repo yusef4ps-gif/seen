@@ -495,10 +495,12 @@ export default function OrderTrackingPage() {
                     <span className="font-bold">- {formatCurrency(order.discount, order.currency)}</span>
                   </div>
                 )}
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-500">رسوم التوصيل:</span>
-                  <span className="font-bold text-slate-700 dark:text-slate-300">{formatCurrency(order.shippingCost, order.currency)}</span>
-                </div>
+                {order.shippingCost > 0 && (
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-500">رسوم التوصيل:</span>
+                    <span className="font-bold text-slate-700 dark:text-slate-300">{formatCurrency(order.shippingCost, order.currency)}</span>
+                  </div>
+                )}
                 
                 {/* Dashed Separator */}
                 <div className="my-5 border-t-2 border-dashed border-slate-200 dark:border-slate-700 relative">

@@ -141,6 +141,7 @@ export default function MerchantSettingsPage() {
   const [bannerFit, setBannerFit] = useState<'uncropped' | 'cover_top' | 'cover_center'>('uncropped');
   const [showPortfolio, setShowPortfolio] = useState(false);
   const [portfolioItems, setPortfolioItems] = useState<PortfolioItem[]>([]);
+  const [showDeliveryFee, setShowDeliveryFee] = useState(false);
   const [deliveryCurrency, setDeliveryCurrency] = useState<CurrencyCode>('YER_SANAA');
   const [activeYemeniMarket, setActiveYemeniMarket] = useState<'YER_ADEN' | 'YER_SANAA'>('YER_ADEN');
   const [ratesByBase, setRatesByBase] = useState<Record<string, any>>({
@@ -286,6 +287,14 @@ export default function MerchantSettingsPage() {
               if (parsed.bannerFit) setBannerFit(parsed.bannerFit);
               if (parsed.showPortfolio !== undefined) setShowPortfolio(Boolean(parsed.showPortfolio));
               if (Array.isArray(parsed.portfolioItems)) setPortfolioItems(parsed.portfolioItems);
+              if (parsed.showDeliveryFee !== undefined) {
+                setShowDeliveryFee(Boolean(parsed.showDeliveryFee));
+              } else {
+                const hasPaidDelivery = Array.isArray(s.shippingMethods)
+                  ? s.shippingMethods.some((m: any) => m.isActive !== false && !m.isPickup && Number(m.cost) > 0)
+                  : false;
+                setShowDeliveryFee(hasPaidDelivery);
+              }
             } catch (e) {
               // ignore
             }
@@ -406,6 +415,7 @@ export default function MerchantSettingsPage() {
       bannerFit,
       showPortfolio,
       portfolioItems,
+      showDeliveryFee,
     };
 
     const updatePayload: Record<string, any> = {
@@ -1498,13 +1508,40 @@ export default function MerchantSettingsPage() {
         {/* Tab 4: Shipping Methods */}
         {!isServiceStore && activeTab === 'shipping' && (
           <div className="p-6 rounded-3xl bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slate-800 space-y-5">
+            {/* Merchant Permission Checkbox: Show or Hide Delivery Fee from Customers */}
+            <label className={`flex items-start sm:items-center justify-between gap-4 p-4 rounded-2xl border-2 cursor-pointer transition-all ${
+              showDeliveryFee
+                ? 'border-brand-500 bg-brand-50/60 dark:bg-brand-950/30'
+                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 hover:border-brand-300'
+            }`}>
+              <div className="space-y-1 text-right">
+                <div className="text-xs sm:text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-brand-600 shrink-0" />
+                  <span>إظهار رسوم التوصيل للعميل عند إتمام الطلب</span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                  {showDeliveryFee
+                    ? 'مفعّل حالياً: يظهر بند «رسوم التوصيل» للعميل بالمبلغ المحدد أدناه ويُضاف إلى إجمالي الطلب.'
+                    : 'مخفي حالياً: لا تظهر رسوم توصيل للعميل عند الشراء، ويكون التوصيل مجانياً بالكامل (0).'}
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={showDeliveryFee}
+                onChange={(e) => setShowDeliveryFee(e.target.checked)}
+                className="w-5 h-5 rounded text-brand-600 focus:ring-brand-500 shrink-0 mt-1 sm:mt-0 cursor-pointer"
+              />
+            </label>
+
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   خيارات الشحن والتوصيل المحلي
                 </h3>
                 <p className="text-xs text-slate-500">
-                  تحديد تكلفة ومدة التوصيل لزبائن المتجر
+                  {showDeliveryFee
+                    ? 'تحديد تكلفة ومدة التوصيل التي ستظهر لزبائن المتجر'
+                    : 'ملاحظة: التوصيل مخفي حالياً ومجاني للعملاء — فعّل الخيار أعلاه إذا كنت تفرض رسوماً على التوصيل'}
                 </p>
               </div>
               <button
@@ -1517,7 +1554,7 @@ export default function MerchantSettingsPage() {
               </button>
             </div>
 
-            <div className="space-y-3">
+            <div className={`space-y-3 transition-opacity ${showDeliveryFee ? 'opacity-100' : 'opacity-55'}`}>
               {shippingMethods.map((m) => {
                 const shipCurrency = (m.currency || baseCurrency || 'YER_ADEN') as CurrencyCode;
                 return (

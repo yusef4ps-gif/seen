@@ -274,16 +274,38 @@ test('DB integration: concurrent idempotency prevents duplicate orders, prevents
     const finalProduct = await prisma.product.findUnique({ where: { id: limitedProduct.id } });
     assert.equal(finalProduct?.stock, 0);
 
-    // 2b. Authoritative shipping conversion: 3000 YER_ADEN delivery fee converted cleanly to SAR (not raw 3000 SAR)
+    // 2b. Delivery fee visibility permission (`showDeliveryFee: false` -> free 0, `true` -> converted ~5.89 SAR)
     await prisma.store.update({
       where: { id: store.id },
       data: {
         shippingMethods: JSON.stringify([
           { id: 'ship-1', name: 'توصيل محلي', cost: 3000, currency: 'YER_ADEN', isActive: true },
         ]),
+        themeConfig: JSON.stringify({ storeType: 'PHYSICAL', showDeliveryFee: false }),
       },
     });
-    await prisma.product.update({ where: { id: limitedProduct.id }, data: { stock: 2 } });
+    await prisma.product.update({ where: { id: limitedProduct.id }, data: { stock: 3 } });
+
+    const freeDeliveryRes = await createAuthoritativeOrder({
+      storeId: store.id,
+      idempotencyKey: `idk_${uniquePrefix}_ship_hidden`,
+      customerName: 'Hidden Fee Shopper',
+      customerPhone: '770000004',
+      deliveryType: 'delivery',
+      currency: 'SAR',
+      items: [{ productId: limitedProduct.id, quantity: 1 }],
+      skipDigitalOwnershipDedupe: true,
+    });
+    assert.equal(freeDeliveryRes.success, true);
+    assert.equal(freeDeliveryRes.order.shippingCost, 0);
+    assert.equal(freeDeliveryRes.order.total, 50);
+
+    await prisma.store.update({
+      where: { id: store.id },
+      data: {
+        themeConfig: JSON.stringify({ storeType: 'PHYSICAL', showDeliveryFee: true }),
+      },
+    });
 
     const deliveryRes = await createAuthoritativeOrder({
       storeId: store.id,

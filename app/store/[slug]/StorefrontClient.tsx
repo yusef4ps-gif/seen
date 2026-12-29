@@ -1280,10 +1280,16 @@ export default function CustomerStorefrontPage({
   }
 
   const selectedShipping = isServiceStore ? null : store.shippingMethods.find(m => m.isActive && (deliveryType === 'pickup' ? m.isPickup : !m.isPickup));
+  const hasExplicitDeliveryFeeFlag = (parsedThemeConfigForType as any)?.showDeliveryFee !== undefined;
+  const isDeliveryFeeEnabled = !isServiceStore && (
+    hasExplicitDeliveryFeeFlag
+      ? Boolean((parsedThemeConfigForType as any).showDeliveryFee)
+      : Boolean(store.shippingMethods.some(m => m.isActive !== false && !m.isPickup && Number(m.cost) > 0))
+  );
   const rawShippingCost = selectedShipping ? Number(selectedShipping.cost) || 0 : 0;
   const shippingSourceCurrency = (selectedShipping?.currency || store.baseCurrency || 'YER_ADEN') as CurrencyCode;
   let shippingCostConverted =
-    isServiceStore || deliveryType === 'pickup' || rawShippingCost <= 0
+    isServiceStore || !isDeliveryFeeEnabled || deliveryType === 'pickup' || rawShippingCost <= 0
       ? 0
       : convertCurrency(rawShippingCost, shippingSourceCurrency, activeCurrency, store.customRates);
   
@@ -3433,18 +3439,20 @@ export default function CustomerStorefrontPage({
                 </button>
               </div>
 
-              <div className="px-4 py-2.5 bg-brand-50 dark:bg-brand-950/40 border-b border-brand-100 dark:border-brand-900/60 text-[11px] sm:text-xs">
-                <div className="flex justify-between font-bold text-brand-700 dark:text-brand-300 mb-1">
-                  <span>🚀 التوصيل المجاني</span>
-                  <span>{cartSubtotalConverted > 20000 ? 'مؤهل للتوصيل المجاني!' : 'أضف المزيد للتوصيل المجاني'}</span>
+              {isDeliveryFeeEnabled && (
+                <div className="px-4 py-2.5 bg-brand-50 dark:bg-brand-950/40 border-b border-brand-100 dark:border-brand-900/60 text-[11px] sm:text-xs">
+                  <div className="flex justify-between font-bold text-brand-700 dark:text-brand-300 mb-1">
+                    <span>🚀 التوصيل المجاني</span>
+                    <span>{cartSubtotalConverted > 20000 ? 'مؤهل للتوصيل المجاني!' : 'أضف المزيد للتوصيل المجاني'}</span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-brand-200 dark:bg-brand-900 overflow-hidden">
+                    <div 
+                      className="h-full bg-brand-500 rounded-full transition-all duration-500" 
+                      style={{ width: `${Math.min(100, (cartSubtotalConverted / 25000) * 100)}%` }} 
+                    />
+                  </div>
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-brand-200 dark:bg-brand-900 overflow-hidden">
-                  <div 
-                    className="h-full bg-brand-500 rounded-full transition-all duration-500" 
-                    style={{ width: `${Math.min(100, (cartSubtotalConverted / 25000) * 100)}%` }} 
-                  />
-                </div>
-              </div>
+              )}
 
               <div className="flex-1 p-3 sm:p-5 overflow-y-auto space-y-2.5">
                 {cart.length === 0 ? (
@@ -3878,11 +3886,11 @@ export default function CustomerStorefrontPage({
                     <span className="font-bold">- {formatCurrency(discountConverted, activeCurrency)}</span>
                   </div>
                 )}
-                {!isServiceStore && (
+                {!isServiceStore && isDeliveryFeeEnabled && (
                   <div className="flex justify-between text-xs">
                     <span className="text-slate-500 dark:text-slate-400">رسوم التوصيل:</span>
                     <span className="font-bold text-slate-900 dark:text-white">
-                      {deliveryType === 'pickup' ? 'مجاني (استلام)' : appliedCoupon?.type === 'shipping' ? 'مجاني بالكوبون' : formatCurrency(shippingCostConverted, activeCurrency)}
+                      {deliveryType === 'pickup' ? 'مجاني (استلام)' : appliedCoupon?.type === 'shipping' ? 'مجاني بالكوبون' : rawShippingCost <= 0 ? 'مجاني' : formatCurrency(shippingCostConverted, activeCurrency)}
                     </span>
                   </div>
                 )}

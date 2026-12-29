@@ -240,7 +240,9 @@ async function createAuthoritativeOrderInner(
     );
 
     let authoritativeShipping = 0;
-    if (!isServiceStore && input.deliveryType !== 'pickup') {
+    const isDeliveryFeeEnabled =
+      themeCfg?.showDeliveryFee !== undefined ? Boolean(themeCfg.showDeliveryFee) : true;
+    if (!isServiceStore && isDeliveryFeeEnabled && input.deliveryType !== 'pickup') {
       const shippingList = parseJsonSafe<any[]>(store.shippingMethods, []);
       const activeDelivery = shippingList.find((m: any) => m.isActive && !m.isPickup);
       if (activeDelivery && Number(activeDelivery.cost) > 0) {

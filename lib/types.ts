@@ -224,6 +224,7 @@ export interface ThemeConfig {
   bannerOverlayStyle?: 'none' | 'light' | 'dark';
   showPortfolio?: boolean;
   portfolioItems?: PortfolioItem[];
+  showDeliveryFee?: boolean;
   permissions?: StoreFeaturePermissions;
   colors: {
     primary: string;       // Primary brand button & active color

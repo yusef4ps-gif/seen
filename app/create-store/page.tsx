@@ -324,6 +324,9 @@ export default function CreateStorePage() {
 
       finalThemeConfig.storeType = storeType;
       finalThemeConfig.allowDigitalProducts = storeType === 'SERVICE';
+      if (storeType === 'PHYSICAL') {
+        finalThemeConfig.showDeliveryFee = false;
+      }
       if (storeType === 'SERVICE' && professionalTitle) {
         finalThemeConfig.professionalTitle = professionalTitle;
       }
