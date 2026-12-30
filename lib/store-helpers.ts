@@ -112,3 +112,100 @@ export function getReviewerInitial(name?: string | null): string {
   const trimmed = String(name || '').trim();
   return trimmed ? trimmed.charAt(0) : 'ع';
 }
+
+/**
+ * Adds whole calendar months to a date, clamping day-of-month to the last day of the target month
+ * (e.g., Jan 31 + 1 month -> Feb 28/29 instead of overflowing into March).
+ */
+export function addCalendarMonths(baseDate: Date, months = 1): Date {
+  const safeMonths = Number.isFinite(months) ? Math.max(1, Math.round(months)) : 1;
+  const result = new Date(baseDate.getTime());
+  const originalDay = result.getDate();
+  result.setDate(1);
+  result.setMonth(result.getMonth() + safeMonths);
+  const lastDayOfTargetMonth = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
+  result.setDate(Math.min(originalDay, lastDayOfTargetMonth));
+  return result;
+}
+
+/**
+ * Computes an automatic subscription renewal range starting from today's date (`referenceDate`)
+ * and extending by `months` calendar months (default: 1 month).
+ */
+export function buildAutoMonthlyRenewalRange(referenceDate: Date = new Date(), months = 1) {
+  const startDate = new Date(referenceDate.getTime());
+  const endDate = addCalendarMonths(startDate, months);
+  const daysCount = Math.max(1, Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 3600 * 24)));
+  return { startDate, endDate, daysCount };
+}
+
+/**
+ * Parses a date input ("YYYY-MM-DD" or ISO timestamp) into a start-of-day or end-of-day Date.
+ */
+export function parseSubscriptionBoundaryDate(value?: string | null, role: 'start' | 'end' = 'start'): Date | null {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const monthIndex = Number(dateOnlyMatch[2]) - 1;
+    const day = Number(dateOnlyMatch[3]);
+    const parsed =
+      role === 'end'
+        ? new Date(year, monthIndex, day, 23, 59, 59, 999)
+        : new Date(year, monthIndex, day, 0, 0, 0, 0);
+    if (parsed.getFullYear() !== year || parsed.getMonth() !== monthIndex || parsed.getDate() !== day) {
+      return null;
+    }
+    return parsed;
+  }
+
+  const parsed = new Date(raw);
+  return isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * Validates and builds a manual subscription date range ("من تاريخ ... إلى تاريخ ...").
+ */
+export function validateManualSubscriptionRange(
+  startInput?: string | null,
+  endInput?: string | null
+):
+  | { valid: true; startDate: Date; endDate: Date; daysCount: number }
+  | { valid: false; error: string } {
+  const startDate = parseSubscriptionBoundaryDate(startInput, 'start');
+  const endDate = parseSubscriptionBoundaryDate(endInput, 'end');
+
+  if (!startDate || !endDate) {
+    return { valid: false, error: 'يرجى تحديد تاريخ البداية وتاريخ الانتهاء بشكل صحيح.' };
+  }
+
+  if (endDate.getTime() < startDate.getTime()) {
+    return { valid: false, error: 'تاريخ الانتهاء يجب أن يكون بعد تاريخ البداية أو مساوياً له.' };
+  }
+
+  const daysCount = Math.max(1, Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 3600 * 24)));
+  return { valid: true, startDate, endDate, daysCount };
+}
+
+/**
+ * Formats a Date/string to YYYY-MM-DD in local time for HTML <input type="date">.
+ */
+export function toDateInputValue(dateInput?: Date | string | number | null): string {
+  if (!dateInput) return '';
+  const d = new Date(dateInput);
+  if (isNaN(d.getTime())) return '';
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Formats a subscription boundary date concisely for admin tables (`YYYY/MM/DD`).
+ */
+export function formatSubscriptionDateShort(dateInput?: Date | string | number | null): string {
+  const ymd = toDateInputValue(dateInput);
+  return ymd ? ymd.replace(/-/g, '/') : '';
+}

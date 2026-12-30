@@ -9,6 +9,12 @@ import { INITIAL_PLANS } from '@/lib/initial-data';
 import { StoreFeaturePermissions, SubscriptionPlan } from '@/lib/types';
 import { isStoreFeatureAllowed, parseJsonObject } from '@/lib/store-permissions';
 import {
+  addCalendarMonths,
+  buildAutoMonthlyRenewalRange,
+  parseSubscriptionBoundaryDate,
+  validateManualSubscriptionRange,
+} from '@/lib/store-helpers';
+import {
   PLATFORM_OFFERING_MODE_KEY,
   REQUIRE_STORE_APPROVAL_KEY,
   isStoreApprovalRequired,
@@ -1238,10 +1244,14 @@ export async function approvePlanUpgradeAction(data: {
     let endDate: Date;
 
     if (data.customEndDate) {
-      endDate = new Date(data.customEndDate);
+      const parsedEnd = parseSubscriptionBoundaryDate(data.customEndDate, 'end');
+      if (!parsedEnd || parsedEnd.getTime() < startDate.getTime()) {
+        return { success: false, error: 'تاريخ الانتهاء المحدد غير صالح' };
+      }
+      endDate = parsedEnd;
     } else {
       const months = data.monthsDuration || 1;
-      endDate = new Date(startDate.getTime() + months * 30 * 24 * 60 * 60 * 1000);
+      endDate = addCalendarMonths(startDate, months);
     }
 
     const updated = await prisma.store.update({
@@ -1255,6 +1265,8 @@ export async function approvePlanUpgradeAction(data: {
       }
     });
     storeCache.clear();
+    await invalidateStoreCache(updated.slug);
+    await invalidateStoreCache(updated.id);
 
     revalidatePath('/seenayhq7x');
     revalidatePath(`/merchant/${store.slug}`, 'layout');
@@ -1270,6 +1282,8 @@ export async function approvePlanUpgradeAction(data: {
 
 export async function updateStoreSubscriptionDatesAction(data: {
   storeId: string;
+  mode?: 'auto_month' | 'manual';
+  monthsDuration?: number;
   startDate?: string;
   endDate?: string;
   planStatus?: string;
@@ -1288,22 +1302,76 @@ export async function updateStoreSubscriptionDatesAction(data: {
     }
 
     const updateData: any = {};
-    if (data.startDate) updateData.planStartDate = new Date(data.startDate);
-    if (data.endDate) updateData.planEndDate = new Date(data.endDate);
-    if (data.planStatus) updateData.planStatus = data.planStatus;
+
+    if (data.mode === 'auto_month') {
+      const { startDate, endDate } = buildAutoMonthlyRenewalRange(new Date(), data.monthsDuration || 1);
+      updateData.planStartDate = startDate;
+      updateData.planEndDate = endDate;
+      updateData.planStatus = data.planStatus || 'active';
+    } else {
+      if (data.startDate && data.endDate) {
+        const range = validateManualSubscriptionRange(data.startDate, data.endDate);
+        if (!range.valid) {
+          return { success: false, error: range.error };
+        }
+        updateData.planStartDate = range.startDate;
+        updateData.planEndDate = range.endDate;
+      } else {
+        const parsedStart = data.startDate ? parseSubscriptionBoundaryDate(data.startDate, 'start') : null;
+        const parsedEnd = data.endDate ? parseSubscriptionBoundaryDate(data.endDate, 'end') : null;
+        if ((data.startDate && !parsedStart) || (data.endDate && !parsedEnd)) {
+          return { success: false, error: 'صيغة التاريخ المدخلة غير صالحة' };
+        }
+        const effectiveStart = parsedStart || store.planStartDate || store.createdAt;
+        const effectiveEnd = parsedEnd || store.planEndDate;
+        if (effectiveStart && effectiveEnd && effectiveEnd.getTime() < effectiveStart.getTime()) {
+          return { success: false, error: 'تاريخ الانتهاء يجب أن يكون بعد تاريخ البداية أو مساوياً له.' };
+        }
+        if (parsedStart) updateData.planStartDate = parsedStart;
+        if (parsedEnd) updateData.planEndDate = parsedEnd;
+      }
+
+      if (data.planStatus) {
+        updateData.planStatus = data.planStatus;
+      } else if (updateData.planEndDate && updateData.planEndDate.getTime() > Date.now()) {
+        updateData.planStatus = 'active';
+      }
+    }
+
     if (data.planTier) updateData.planTier = data.planTier;
+
+    const currentTheme = typeof store.themeConfig === 'string'
+      ? (() => { try { return JSON.parse(store.themeConfig); } catch { return {}; } })()
+      : (store.themeConfig || {});
+
+    if (updateData.planStatus === 'active' && currentTheme?.pendingPlanUpgrade) {
+      delete currentTheme.pendingPlanUpgrade;
+      updateData.themeConfig = JSON.stringify(currentTheme);
+    }
 
     const updated = await prisma.store.update({
       where: { id: store.id },
       data: updateData
     });
     storeCache.clear();
+    await invalidateStoreCache(updated.slug);
+    await invalidateStoreCache(updated.id);
+
+    const parsedStore = {
+      ...updated,
+      themeConfig: currentTheme,
+      storeServices: updated.storeServices ? JSON.parse(updated.storeServices) : [],
+      customRates: updated.customRates ? JSON.parse(updated.customRates) : null,
+      paymentAccounts: updated.paymentAccounts ? JSON.parse(updated.paymentAccounts) : [],
+      shippingMethods: updated.shippingMethods ? JSON.parse(updated.shippingMethods) : [],
+    };
 
     revalidatePath('/seenayhq7x');
-    revalidatePath(`/merchant/${store.slug}`, 'layout');
-    revalidatePath(`/merchant/${store.slug}/subscription`);
+    revalidatePath(`/merchant/${updated.slug}`, 'layout');
+    revalidatePath(`/merchant/${updated.slug}/subscription`);
+    revalidatePath(`/store/${updated.slug}`, 'page');
 
-    return { success: true, store: updated };
+    return { success: true, store: parsedStore };
   } catch (error: any) {
     console.error('Error updating subscription dates:', error);
     return { success: false, error: error.message };

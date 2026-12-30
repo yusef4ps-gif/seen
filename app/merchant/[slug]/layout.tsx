@@ -1277,8 +1277,10 @@ export default function MerchantLayout({
           };
           
           let planName = planNames[store.planTier] || 'الفترة التجريبية المجانية';
-          if (store.planStatus === 'trial' || store.planStatus === 'pending_approval' || store.planTier === 'free') {
+          if (store.planStatus === 'trial' || store.planStatus === 'pending_approval') {
              planName = 'الفترة التجريبية المجانية (14 يوماً)';
+          } else if (store.planTier === 'free' && store.planStatus === 'active') {
+             planName = 'الباقة المجانية';
           }
           
           let bannerBg = 'bg-gradient-to-r from-[#0f2b48] via-[#144b7a] to-[#14b8a6]'; 

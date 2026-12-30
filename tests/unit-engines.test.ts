@@ -64,6 +64,11 @@ import {
   getSubscriptionExpiryInfo,
   computeCarouselScrollDelta,
   getReviewerInitial,
+  addCalendarMonths,
+  buildAutoMonthlyRenewalRange,
+  validateManualSubscriptionRange,
+  toDateInputValue,
+  formatSubscriptionDateShort,
 } from '../lib/store-helpers';
 import {
   isStoreOfferCurrentlyActive,
@@ -912,4 +917,49 @@ test('store-helpers: testimonial carousel computes RTL/LTR scroll deltas and saf
   assert.equal(getReviewerInitial('  Yusef'), 'Y');
   assert.equal(getReviewerInitial(''), 'ع');
   assert.equal(getReviewerInitial(null), 'ع');
+});
+
+test('store-helpers: automatic 1-month renewal and manual subscription date-range validation', () => {
+  // Dec 30 -> Jan 30 (exact 1 calendar month from today)
+  const decBase = new Date(2026, 11, 30, 14, 30, 0, 0);
+  const autoRange = buildAutoMonthlyRenewalRange(decBase, 1);
+  assert.equal(autoRange.startDate.getTime(), decBase.getTime());
+  assert.equal(toDateInputValue(autoRange.endDate), '2027-01-30');
+  assert.equal(autoRange.daysCount, 31);
+
+  // Month-end clamping: Jan 31 + 1 month -> Feb 28 (non-leap year 2027), never March 3
+  const jan31 = new Date(2027, 0, 31, 10, 0, 0, 0);
+  const febClamped = addCalendarMonths(jan31, 1);
+  assert.equal(toDateInputValue(febClamped), '2027-02-28');
+
+  // Expired store renewed via auto-month flips immediately from expired -> active
+  const expiredStore = {
+    planStatus: 'active',
+    planStartDate: '2026-11-01T00:00:00.000Z',
+    planEndDate: '2026-12-01T00:00:00.000Z',
+  };
+  assert.equal(getSubscriptionExpiryInfo(expiredStore).isExpired, true);
+
+  const renewedNow = buildAutoMonthlyRenewalRange(new Date(), 1);
+  const renewedInfo = getSubscriptionExpiryInfo({
+    planStatus: 'active',
+    planStartDate: renewedNow.startDate.toISOString(),
+    planEndDate: renewedNow.endDate.toISOString(),
+  });
+  assert.equal(renewedInfo.isExpired, false);
+  assert.equal(renewedInfo.type, 'active');
+  assert.ok(renewedInfo.daysLeft >= 28);
+
+  // Manual range validation ("من ... إلى ...")
+  const validManual = validateManualSubscriptionRange('2026-12-30', '2027-02-15');
+  assert.equal(validManual.valid, true);
+  if (validManual.valid) {
+    assert.equal(formatSubscriptionDateShort(validManual.startDate), '2026/12/30');
+    assert.equal(formatSubscriptionDateShort(validManual.endDate), '2027/02/15');
+    assert.equal(validManual.endDate.getHours(), 23);
+  }
+
+  // Reject inverted manual range (end < start)
+  const invalidManual = validateManualSubscriptionRange('2027-02-15', '2026-12-30');
+  assert.equal(invalidManual.valid, false);
 });

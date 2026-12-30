@@ -1058,19 +1058,18 @@ export default function CustomerStorefrontPage({
       return;
     }
     if (!reviewContent.trim()) {
-      alert('الرجاء كتابة التقييم');
+      toast.error('الرجاء كتابة التقييم');
       return;
     }
     setIsSubmittingReview(true);
     const res = await submitStoreReviewAction(store.id, reviewRating, reviewContent);
     setIsSubmittingReview(false);
     if (res.success) {
-      alert('تم إرسال تقييمك بنجاح وهو قيد المراجعة');
       setShowReviewModal(false);
       setReviewContent('');
       setReviewRating(5);
     } else {
-      alert(res.error || 'حدث خطأ');
+      toast.error(res.error || 'حدث خطأ');
     }
   };
 

@@ -8,13 +8,13 @@ import {
   TrendingUp, Users, Radio, Search, ExternalLink, KeyRound, 
   ArrowRight, Sparkles, Edit, Check, Crown, Lock, LogOut, X, 
   AlertCircle, CheckCircle2, Menu, Trash2, Settings, Activity, 
-  Shield, Plus, Zap, Type, CreditCard, PlusCircle, User as UserIcon, RefreshCw, Cpu, Target, Briefcase, LayoutGrid, Monitor
+  Shield, Plus, Zap, Type, CreditCard, PlusCircle, User as UserIcon, RefreshCw, Cpu, Target, Briefcase, LayoutGrid, Monitor, CalendarDays
 } from 'lucide-react';
 import { storeEngine } from '@/lib/store-engine';
 import StoreRequestsTab from '@/components/admin/StoreRequestsTab';
 import SuperAdminsTab from '@/components/admin/SuperAdminsTab';
 import toast from 'react-hot-toast';
-import { getStoresAction, getPlatformStatsAction, deleteStoreAction, updateStoreAction, updateStorePermissionsAction, toggleStoreStatusAction, getPlansAction, updatePlansAction } from '@/app/actions/store';
+import { getStoresAction, getPlatformStatsAction, deleteStoreAction, updateStoreAction, updateStorePermissionsAction, toggleStoreStatusAction, getPlansAction, updatePlansAction, updateStoreSubscriptionDatesAction } from '@/app/actions/store';
 import { authEngine } from '@/lib/auth-engine';
 import { Store, SubscriptionPlan, PlatformStats, SystemBroadcast, SubscriptionPlanTier, User as AuthUser, User, AVAILABLE_FEATURES } from '@/lib/types';
 import { getStoreExplicitFeatureOverride, parseJsonObject, resolveStorePermissionsSummary } from '@/lib/store-permissions';
@@ -26,7 +26,15 @@ import ImageUploader from '@/components/ImageUploader';
 import { getUserAction, updateUserAction } from '@/app/actions/user';
 import { getAdminSiteContentAction, updateSiteContentAction } from '@/app/actions/content';
 import { checkAuthStatusAction } from '@/app/actions/auth';
-import { getSubscriptionExpiryInfo } from '@/lib/store-helpers';
+import {
+  getSubscriptionExpiryInfo,
+  addCalendarMonths,
+  buildAutoMonthlyRenewalRange,
+  formatSubscriptionDateShort,
+  parseSubscriptionBoundaryDate,
+  toDateInputValue,
+  validateManualSubscriptionRange,
+} from '@/lib/store-helpers';
 import {
   LANDING_HERO_LAPTOP_IMAGE_KEY,
   LANDING_HERO_PHONE_IMAGE_KEY,
@@ -143,6 +151,16 @@ export default function SuperAdminPage() {
   const [permLegalMode, setPermLegalMode] = useState<'allow' | 'hide' | 'inherit'>('inherit');
   const [permAiMode, setPermAiMode] = useState<'allow' | 'hide' | 'inherit'>('inherit');
   const [isSavingPermissions, setIsSavingPermissions] = useState(false);
+
+  // Store Subscription Renewal & Custom Dates Modal State
+  const [renewingStoreId, setRenewingStoreId] = useState<string | null>(null);
+  const [subscriptionModalStore, setSubscriptionModalStore] = useState<Store | null>(null);
+  const [subMode, setSubMode] = useState<'auto_month' | 'manual'>('auto_month');
+  const [subStartDate, setSubStartDate] = useState<string>('');
+  const [subEndDate, setSubEndDate] = useState<string>('');
+  const [subPlanTier, setSubPlanTier] = useState<SubscriptionPlanTier>('starter');
+  const [subPlanStatus, setSubPlanStatus] = useState<'active' | 'trial' | 'suspended'>('active');
+  const [isSavingSubscription, setIsSavingSubscription] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -392,6 +410,118 @@ export default function SuperAdminPage() {
       toast.error(e?.message || 'حدث خطأ أثناء حفظ الصلاحيات');
     } finally {
       setIsSavingPermissions(false);
+    }
+  };
+
+  const handleQuickAutoRenewStore = async (store: Store) => {
+    if (renewingStoreId) return;
+    setRenewingStoreId(store.id);
+    try {
+      const res = await updateStoreSubscriptionDatesAction({
+        storeId: store.id,
+        mode: 'auto_month',
+        monthsDuration: 1,
+        planStatus: 'active',
+      });
+      if (res.success && res.store) {
+        setStores((prev) => prev.map((s) => (s.id === store.id ? (res.store as any) : s)));
+        storeEngine.updateStore(store.id, res.store as any);
+        const endFormatted = formatSubscriptionDateShort(res.store.planEndDate);
+        toast.success(`تم تجديد اشتراك "${store.name}" تلقائياً لمدة شهر من تاريخ اليوم (حتى ${endFormatted}) ✓`, {
+          id: `renew-${store.id}`,
+        });
+        await refreshData();
+      } else {
+        toast.error(res.error || 'تعذر تجديد الاشتراك', { id: `renew-${store.id}` });
+      }
+    } catch (e: any) {
+      toast.error(e?.message || 'حدث خطأ أثناء تجديد الاشتراك', { id: `renew-${store.id}` });
+    } finally {
+      setRenewingStoreId(null);
+    }
+  };
+
+  const handleOpenSubscriptionModal = (store: Store, initialMode: 'auto_month' | 'manual' = 'auto_month') => {
+    const autoRange = buildAutoMonthlyRenewalRange(new Date(), 1);
+    setSubMode(initialMode);
+    if (initialMode === 'auto_month') {
+      setSubStartDate(toDateInputValue(autoRange.startDate));
+      setSubEndDate(toDateInputValue(autoRange.endDate));
+    } else {
+      setSubStartDate(toDateInputValue((store as any).planStartDate || store.createdAt || autoRange.startDate));
+      setSubEndDate(toDateInputValue((store as any).planEndDate || autoRange.endDate));
+    }
+    setSubPlanTier((store.planTier as SubscriptionPlanTier) || 'starter');
+    setSubPlanStatus('active');
+    setSubscriptionModalStore(store);
+  };
+
+  const handleSwitchSubMode = (nextMode: 'auto_month' | 'manual') => {
+    setSubMode(nextMode);
+    if (nextMode === 'auto_month') {
+      const autoRange = buildAutoMonthlyRenewalRange(new Date(), 1);
+      setSubStartDate(toDateInputValue(autoRange.startDate));
+      setSubEndDate(toDateInputValue(autoRange.endDate));
+      setSubPlanStatus('active');
+    }
+  };
+
+  const handleApplyManualPresetMonths = (months: number) => {
+    const base = parseSubscriptionBoundaryDate(subStartDate, 'start') || new Date();
+    if (!subStartDate) {
+      setSubStartDate(toDateInputValue(base));
+    }
+    setSubEndDate(toDateInputValue(addCalendarMonths(base, months)));
+  };
+
+  const handleSaveSubscriptionModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!subscriptionModalStore || isSavingSubscription) return;
+
+    if (subMode === 'manual') {
+      const check = validateManualSubscriptionRange(subStartDate, subEndDate);
+      if (!check.valid) {
+        toast.error(check.error);
+        return;
+      }
+    }
+
+    setIsSavingSubscription(true);
+    try {
+      const manualStart = subMode === 'manual' ? parseSubscriptionBoundaryDate(subStartDate, 'start') : null;
+      const manualEnd = subMode === 'manual' ? parseSubscriptionBoundaryDate(subEndDate, 'end') : null;
+
+      const res = await updateStoreSubscriptionDatesAction({
+        storeId: subscriptionModalStore.id,
+        mode: subMode,
+        monthsDuration: subMode === 'auto_month' ? 1 : undefined,
+        startDate: manualStart ? manualStart.toISOString() : undefined,
+        endDate: manualEnd ? manualEnd.toISOString() : undefined,
+        planTier: subPlanTier,
+        planStatus: subPlanStatus,
+      });
+
+      if (res.success && res.store) {
+        setStores((prev) =>
+          prev.map((s) => (s.id === subscriptionModalStore.id ? (res.store as any) : s))
+        );
+        storeEngine.updateStore(subscriptionModalStore.id, res.store as any);
+        const startLabel = formatSubscriptionDateShort(res.store.planStartDate);
+        const endLabel = formatSubscriptionDateShort(res.store.planEndDate);
+        toast.success(
+          subMode === 'auto_month'
+            ? `تم تجديد اشتراك "${subscriptionModalStore.name}" تلقائياً لمدة شهر من تاريخ اليوم (حتى ${endLabel}) ✓`
+            : `تم تحديث مدة اشتراك "${subscriptionModalStore.name}" (من ${startLabel} إلى ${endLabel}) ✓`
+        );
+        setSubscriptionModalStore(null);
+        await refreshData();
+      } else {
+        toast.error(res.error || 'تعذر حفظ بيانات الاشتراك');
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'حدث خطأ أثناء تحديث الاشتراك');
+    } finally {
+      setIsSavingSubscription(false);
     }
   };
 
@@ -2295,7 +2425,7 @@ export default function SuperAdminPage() {
                                 </button>
                               </td>
                               <td className="py-4 px-5">
-                                <div className="space-y-1">
+                                <div className="space-y-1.5">
                                   <span className={`px-2.5 py-1.5 rounded-xl text-[10px] inline-flex items-center gap-1.5 border ${statusInfo.badgeClass}`}>
                                     <span className={`w-1.5 h-1.5 rounded-full ${statusInfo.dotClass}`}></span>
                                     {statusInfo.label}
@@ -2303,10 +2433,49 @@ export default function SuperAdminPage() {
                                   <div className={`text-[10px] ${statusInfo.textColor || 'text-slate-500 dark:text-slate-400'}`}>
                                     {statusInfo.remainingText}
                                   </div>
+                                  {((store as any).planStartDate || (store as any).planEndDate) && (
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono" dir="ltr">
+                                      {formatSubscriptionDateShort((store as any).planStartDate || store.createdAt) || '—'} → {formatSubscriptionDateShort((store as any).planEndDate) || '—'}
+                                    </div>
+                                  )}
+                                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleQuickAutoRenewStore(store)}
+                                      disabled={renewingStoreId === store.id}
+                                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 transition-all disabled:opacity-60 ${
+                                        statusInfo.isExpired || statusInfo.isExpiringSoon || store.planStatus === 'suspended'
+                                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
+                                          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                                      }`}
+                                      title="تجديد تلقائي يمتد شهراً كاملاً من تاريخ اليوم"
+                                    >
+                                      <RefreshCw className={`w-3 h-3 ${renewingStoreId === store.id ? 'animate-spin' : ''}`} />
+                                      <span>{renewingStoreId === store.id ? 'جاري التجديد...' : 'تجديد شهر من اليوم'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenSubscriptionModal(store, 'manual')}
+                                      className="px-2 py-1 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 dark:bg-slateDark-950 dark:hover:bg-slateDark-800 dark:text-slate-300 dark:border-slateDark-700 transition-colors"
+                                      title="تحديد فترة الاشتراك يدوياً (من تاريخ إلى تاريخ)"
+                                    >
+                                      <CalendarDays className="w-3 h-3" />
+                                      <span>من - إلى</span>
+                                    </button>
+                                  </div>
                                 </div>
                               </td>
                               <td className="py-4 px-5">
                                 <div className="flex items-center justify-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenSubscriptionModal(store, 'auto_month')}
+                                    className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slateDark-950 hover:bg-emerald-50 hover:text-emerald-600 hover:border-emerald-200 border border-slate-200 dark:border-slateDark-700 transition-colors text-slate-600 dark:text-slate-300 flex items-center gap-1 text-[11px] font-bold"
+                                    title="تجديد الاشتراك تلقائياً أو تحديد المدة يدوياً (من - إلى)"
+                                  >
+                                    <CalendarDays className="w-4 h-4" />
+                                    <span>تجديد</span>
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => handleOpenPermissionsModal(store)}
@@ -2607,6 +2776,197 @@ export default function SuperAdminPage() {
                   إلغاء
                 </button>
               </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Store Subscription Renewal & Custom Date Range Modal */}
+      {subscriptionModalStore && (() => {
+        const autoPreview = buildAutoMonthlyRenewalRange(new Date(), 1);
+        const manualValidation = subMode === 'manual' ? validateManualSubscriptionRange(subStartDate, subEndDate) : null;
+        const previewStartStr =
+          subMode === 'auto_month' ? formatSubscriptionDateShort(autoPreview.startDate) : (subStartDate ? subStartDate.replace(/-/g, '/') : '—');
+        const previewEndStr =
+          subMode === 'auto_month' ? formatSubscriptionDateShort(autoPreview.endDate) : (subEndDate ? subEndDate.replace(/-/g, '/') : '—');
+        const previewDays =
+          subMode === 'auto_month'
+            ? autoPreview.daysCount
+            : manualValidation && manualValidation.valid
+              ? manualValidation.daysCount
+              : 0;
+
+        return (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-fadeIn" dir="rtl">
+            <div className="w-full max-w-lg bg-white dark:bg-slateDark-900 text-slate-900 dark:text-slate-100 rounded-3xl p-6 sm:p-7 border border-slate-200 dark:border-slateDark-800 shadow-2xl relative space-y-5 max-h-[92vh] overflow-y-auto">
+              <button
+                type="button"
+                onClick={() => setSubscriptionModalStore(null)}
+                className="absolute top-5 left-5 p-2 rounded-full text-slate-400 hover:text-slate-900 dark:hover:text-white bg-slate-50 dark:bg-slateDark-950 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <div className="space-y-1">
+                <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <CalendarDays className="w-5 h-5 text-emerald-600" />
+                  <span>تجديد وتحديد مدة الاشتراك</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  المتجر: <strong className="text-slate-900 dark:text-white">{subscriptionModalStore.name}</strong>
+                </p>
+              </div>
+
+              <form onSubmit={handleSaveSubscriptionModal} className="space-y-4 text-xs">
+                {/* Mode Toggle: Auto 1 Month vs Manual From-To */}
+                <div className="grid grid-cols-2 gap-2 bg-slate-100 dark:bg-slateDark-950 p-1.5 rounded-2xl border border-slate-200 dark:border-slateDark-800">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchSubMode('auto_month')}
+                    className={`py-2.5 px-3 rounded-xl font-black transition-all flex items-center justify-center gap-1.5 ${
+                      subMode === 'auto_month'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slateDark-800'
+                    }`}
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>تجديد أوتوماتيكي (شهر)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchSubMode('manual')}
+                    className={`py-2.5 px-3 rounded-xl font-black transition-all flex items-center justify-center gap-1.5 ${
+                      subMode === 'manual'
+                        ? 'bg-brand-600 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slateDark-800'
+                    }`}
+                  >
+                    <CalendarDays className="w-3.5 h-3.5" />
+                    <span>تحديد يدوي (من - إلى)</span>
+                  </button>
+                </div>
+
+                {subMode === 'auto_month' ? (
+                  <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-2">
+                    <div className="font-black text-emerald-800 dark:text-emerald-300">
+                      تجديد فوري لمدة شهر واحد من تاريخ اليوم
+                    </div>
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-400 leading-relaxed">
+                      عند التأكيد سيبدأ الاشتراك من تاريخ اليوم (<strong className="font-mono" dir="ltr">{previewStartStr}</strong>) ويمتد شهراً كاملاً حتى (<strong className="font-mono" dir="ltr">{previewEndStr}</strong>) — ({previewDays} يوماً)، مع تفعيل المتجر وإزالة حالة الانتهاء فوراً.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slateDark-950 border border-slate-200 dark:border-slateDark-800 space-y-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <label className="block font-bold text-slate-700 dark:text-slate-300">
+                          من تاريخ (بداية الاشتراك)
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={subStartDate}
+                          onChange={(e) => setSubStartDate(e.target.value)}
+                          className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slateDark-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slateDark-700 font-mono text-xs outline-none focus:border-brand-500"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="block font-bold text-slate-700 dark:text-slate-300">
+                          إلى تاريخ (انتهاء الاشتراك)
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={subEndDate}
+                          onChange={(e) => setSubEndDate(e.target.value)}
+                          className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slateDark-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slateDark-700 font-mono text-xs outline-none focus:border-brand-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-500 ml-1">اختصارات سريعة من تاريخ البداية:</span>
+                      {[
+                        { label: '+ شهر', months: 1 },
+                        { label: '+ 3 أشهر', months: 3 },
+                        { label: '+ 6 أشهر', months: 6 },
+                        { label: '+ سنة', months: 12 },
+                      ].map((preset) => (
+                        <button
+                          key={preset.months}
+                          type="button"
+                          onClick={() => handleApplyManualPresetMonths(preset.months)}
+                          className="px-2.5 py-1 rounded-lg bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slateDark-700 hover:border-brand-500 text-[10px] font-bold text-slate-700 dark:text-slate-200 transition-colors"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {manualValidation && !manualValidation.valid ? (
+                      <div className="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-300 text-[11px] font-bold">
+                        {manualValidation.error}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 font-bold flex items-center justify-between pt-1">
+                        <span>المدة المحددة:</span>
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          {previewDays} يوماً (<span dir="ltr">{previewStartStr} ← {previewEndStr}</span>)
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="block font-bold text-slate-700 dark:text-slate-300">الباقة:</label>
+                    <select
+                      value={subPlanTier}
+                      onChange={(e) => setSubPlanTier(e.target.value as SubscriptionPlanTier)}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slateDark-950 text-slate-900 dark:text-white border border-slate-200 dark:border-slateDark-700 font-bold text-xs outline-none"
+                    >
+                      <option value="free">المجانية</option>
+                      <option value="starter">الانطلاق</option>
+                      <option value="pro">المحترف</option>
+                      <option value="vip">المؤسسات VIP</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block font-bold text-slate-700 dark:text-slate-300">الحالة بعد التحديث:</label>
+                    <select
+                      value={subPlanStatus}
+                      onChange={(e) => setSubPlanStatus(e.target.value as 'active' | 'trial' | 'suspended')}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slateDark-950 text-slate-900 dark:text-white border border-slate-200 dark:border-slateDark-700 font-bold text-xs outline-none"
+                    >
+                      <option value="active">✓ نشط (Active)</option>
+                      <option value="trial">✨ فترة تجريبية (Trial)</option>
+                      <option value="suspended">🔒 موقوف / مجمد</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 pt-2">
+                  <button
+                    type="submit"
+                    disabled={isSavingSubscription || (subMode === 'manual' && Boolean(manualValidation && !manualValidation.valid))}
+                    className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-black text-xs shadow-lg shadow-emerald-600/20 transition-all"
+                  >
+                    {isSavingSubscription
+                      ? 'جاري الحفظ...'
+                      : subMode === 'auto_month'
+                        ? 'تجديد الاشتراك (شهر من اليوم)'
+                        : 'حفظ المدة المحددة'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSubscriptionModalStore(null)}
+                    className="px-5 py-3 rounded-xl bg-slate-100 dark:bg-slateDark-800 text-slate-700 dark:text-slate-300 font-bold text-xs hover:bg-slate-200 dark:hover:bg-slateDark-700 transition-colors"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         );
