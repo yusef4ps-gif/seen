@@ -87,3 +87,28 @@ export const getSubscriptionExpiryInfo = (store: Store | any) => {
     isExpired: false,
   };
 };
+
+/**
+ * Computes the horizontal scroll delta for a carousel track, accounting for RTL vs LTR layout.
+ */
+export function computeCarouselScrollDelta(
+  clientWidth: number,
+  direction: 'prev' | 'next',
+  isRtl = true,
+  ratio = 0.8
+): number {
+  const safeWidth = Number.isFinite(clientWidth) && clientWidth > 0 ? clientWidth : 320;
+  const safeRatio = Number.isFinite(ratio) && ratio > 0 && ratio <= 1 ? ratio : 0.8;
+  const step = Math.max(260, Math.round(safeWidth * safeRatio));
+  const dirSign = direction === 'next' ? 1 : -1;
+  const rtlFactor = isRtl ? -1 : 1;
+  return dirSign * rtlFactor * step;
+}
+
+/**
+ * Returns a single-character initial fallback for reviewer avatar badges.
+ */
+export function getReviewerInitial(name?: string | null): string {
+  const trimmed = String(name || '').trim();
+  return trimmed ? trimmed.charAt(0) : 'ع';
+}

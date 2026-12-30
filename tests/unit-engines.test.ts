@@ -60,7 +60,11 @@ import {
   isOrderOwnedByCustomer,
   doesGuestPhoneMatchOrder,
 } from '../lib/order-auth';
-import { getSubscriptionExpiryInfo } from '../lib/store-helpers';
+import {
+  getSubscriptionExpiryInfo,
+  computeCarouselScrollDelta,
+  getReviewerInitial,
+} from '../lib/store-helpers';
 import {
   isStoreOfferCurrentlyActive,
   isStoreCouponCurrentlyActive,
@@ -894,4 +898,18 @@ test('platform-mode: isStoreApprovalRequired defaults to true unless explicitly 
   assert.equal(isStoreApprovalRequired('true'), true);
   assert.equal(isStoreApprovalRequired('false'), false);
   assert.equal(isStoreApprovalRequired('FALSE'), false);
+});
+
+test('store-helpers: testimonial carousel computes RTL/LTR scroll deltas and safe reviewer initials', () => {
+  assert.equal(computeCarouselScrollDelta(1000, 'next', true, 0.8), -800);
+  assert.equal(computeCarouselScrollDelta(1000, 'prev', true, 0.8), 800);
+  assert.equal(computeCarouselScrollDelta(1000, 'next', false, 0.8), 800);
+  assert.equal(computeCarouselScrollDelta(1000, 'prev', false, 0.8), -800);
+  assert.equal(computeCarouselScrollDelta(200, 'next', true, 0.8), -260);
+  assert.equal(computeCarouselScrollDelta(0, 'prev', false, 0.8), -260);
+
+  assert.equal(getReviewerInitial('أمل محمد'), 'أ');
+  assert.equal(getReviewerInitial('  Yusef'), 'Y');
+  assert.equal(getReviewerInitial(''), 'ع');
+  assert.equal(getReviewerInitial(null), 'ع');
 });

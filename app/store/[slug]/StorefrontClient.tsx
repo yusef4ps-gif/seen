@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { 
   Store as StoreIcon, ShoppingCart, ShoppingBag, Search, Filter, 
-  Sparkles, CheckCircle2, ChevronDown, ArrowLeft, Phone, 
+  Sparkles, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ArrowLeft, Phone, 
   MapPin, Clock, ShieldCheck, X, Plus, Minus, Send, 
   Wallet, Image as ImageIcon, QrCode, ExternalLink, Flame, 
   Truck, RefreshCw, Star, Tag, Ticket, Cpu, Zap, Award, Coffee, Heart,
@@ -16,6 +16,7 @@ import ShareStoreModal from '@/components/ShareStoreModal';
 import CustomServiceRequestModal from '@/components/CustomServiceRequestModal';
 import { Store, Product, ProductVariant, OrderItem, CurrencyCode, PaymentMethodType, ThemeConfig, SubscriptionPlan } from '@/lib/types';
 import { isStoreFeatureAllowed } from '@/lib/store-permissions';
+import { computeCarouselScrollDelta, getReviewerInitial } from '@/lib/store-helpers';
 import { getStoreBySlugAction, getProductsByStoreAction } from '@/app/actions/store';
 import { createOrderAction, captureAbandonedCartAction, getCustomerOrdersAction } from '@/app/actions/order';
 import { validateCouponAction, getActiveStoreCouponsAction } from '@/app/actions/coupon';
@@ -708,6 +709,54 @@ export default function CustomerStorefrontPage({
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewContent, setReviewContent] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const reviewsScrollRef = React.useRef<HTMLDivElement>(null);
+  const reviewsDragRef = React.useRef<{ isDown: boolean; startX: number; scrollLeft: number; moved: boolean }>({
+    isDown: false,
+    startX: 0,
+    scrollLeft: 0,
+    moved: false,
+  });
+  const [isDraggingReviews, setIsDraggingReviews] = useState(false);
+  const [expandedReviewIds, setExpandedReviewIds] = useState<Record<string, boolean>>({});
+
+  const scrollReviewsCarousel = (direction: 'prev' | 'next') => {
+    const el = reviewsScrollRef.current;
+    if (!el) return;
+    const isRtl = typeof window !== 'undefined' ? getComputedStyle(el).direction === 'rtl' : true;
+    const delta = computeCarouselScrollDelta(el.clientWidth, direction, isRtl, 0.8);
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  const handleReviewsMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = reviewsScrollRef.current;
+    if (!el || storeReviews.length <= 1) return;
+    if ((e.target as HTMLElement)?.closest('button, a')) return;
+    reviewsDragRef.current = {
+      isDown: true,
+      startX: e.pageX,
+      scrollLeft: el.scrollLeft,
+      moved: false,
+    };
+    setIsDraggingReviews(true);
+  };
+
+  const handleReviewsMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = reviewsScrollRef.current;
+    const drag = reviewsDragRef.current;
+    if (!el || !drag.isDown) return;
+    const deltaX = e.pageX - drag.startX;
+    if (Math.abs(deltaX) > 4) {
+      drag.moved = true;
+    }
+    e.preventDefault();
+    el.scrollLeft = drag.scrollLeft - deltaX;
+  };
+
+  const handleReviewsMouseUpOrLeave = () => {
+    if (!reviewsDragRef.current.isDown) return;
+    reviewsDragRef.current.isDown = false;
+    setIsDraggingReviews(false);
+  };
 
   const hydratedSlugRef = React.useRef<string | null>(
     serverFetched && initialStore ? (initialStore.slug || initialStore.id || slug) : null
@@ -3107,27 +3156,83 @@ export default function CustomerStorefrontPage({
 
             // --- SECTION: CUSTOMER TESTIMONIALS ---
             if (section.type === 'testimonials') {
+              const reviewCount = storeReviews.length;
+              const desktopCardWidthClass =
+                reviewCount > 4
+                  ? 'lg:w-[calc((100%-3rem)/3.5)]'
+                  : reviewCount === 4
+                    ? 'lg:w-[calc((100%-3rem)/4)]'
+                    : 'lg:w-[calc((100%-2rem)/3)]';
+              const tabletCardWidthClass =
+                reviewCount > 3 ? 'md:w-[calc((100%-2rem)/2.5)]' : 'md:w-[calc((100%-2rem)/3)]';
+
               return (
                 <section key={section.id} id="testimonials" className="max-w-7xl mx-auto px-3 sm:px-8 space-y-4 scroll-mt-24">
                   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-center sm:text-right">
                     <div className="space-y-1">
-                      <span className="text-[10px] sm:text-xs font-bold uppercase tracking-widest" style={{ color: primaryColor }}>
-                        آراء وتجارب
-                      </span>
+                      <div className="flex items-center justify-center sm:justify-start gap-2">
+                        <span className="text-[10px] sm:text-xs font-bold uppercase tracking-widest" style={{ color: primaryColor }}>
+                          آراء وتجارب
+                        </span>
+                        {reviewCount > 0 && (
+                          <span
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-full border"
+                            style={{
+                              backgroundColor: palette.surfaceAlt,
+                              borderColor: palette.border,
+                              color: palette.textMuted,
+                            }}
+                          >
+                            {reviewCount} تقييم
+                          </span>
+                        )}
+                      </div>
                       <h3 className="text-sm sm:text-xl font-black">
                         {section.settings.bannerTitle || 'ماذا يقول عملاؤنا عنا؟'}
                       </h3>
                     </div>
-                    <button 
-                      onClick={() => setShowReviewModal(true)}
-                      className="px-4 py-2 bg-brand-50 text-brand-700 font-bold text-xs rounded-xl hover:bg-brand-100 transition-colors flex items-center justify-center gap-1.5 mx-auto sm:mx-0"
-                    >
-                      <Star className="w-3.5 h-3.5" />
-                      أضف تقييمك
-                    </button>
+                    <div className="flex items-center justify-center sm:justify-end gap-2">
+                      {reviewCount > 1 && (
+                        <div className="hidden sm:flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => scrollReviewsCarousel('prev')}
+                            aria-label="التقييمات السابقة"
+                            className="w-8 h-8 rounded-xl border flex items-center justify-center transition-opacity hover:opacity-80"
+                            style={{
+                              backgroundColor: palette.surface,
+                              borderColor: palette.border,
+                              color: palette.textMain,
+                            }}
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => scrollReviewsCarousel('next')}
+                            aria-label="التقييمات التالية"
+                            className="w-8 h-8 rounded-xl border flex items-center justify-center transition-opacity hover:opacity-80"
+                            style={{
+                              backgroundColor: palette.surface,
+                              borderColor: palette.border,
+                              color: palette.textMain,
+                            }}
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+                      <button 
+                        onClick={() => setShowReviewModal(true)}
+                        className="px-4 py-2 bg-brand-50 text-brand-700 font-bold text-xs rounded-xl hover:bg-brand-100 transition-colors flex items-center justify-center gap-1.5"
+                      >
+                        <Star className="w-3.5 h-3.5" />
+                        أضف تقييمك
+                      </button>
+                    </div>
                   </div>
 
-                  {storeReviews.length === 0 ? (
+                  {reviewCount === 0 ? (
                     <div
                       className="text-center py-10 rounded-2xl border border-dashed transition-colors"
                       style={{
@@ -3139,37 +3244,94 @@ export default function CustomerStorefrontPage({
                       <p className="text-xs" style={{ color: palette.textMuted }}>لا توجد تقييمات منشورة حتى الآن. كن أول من يشارك تجربته!</p>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6">
-                      {storeReviews.map((review) => (
-                        <div
-                          key={review.id}
-                          className={`p-4 sm:p-5 rounded-2xl border space-y-2 text-right shadow-xs transition-colors ${
-                            presetId === 'minimal-clean' ? 'border-2 rounded-none' : ''
-                          }`}
-                          style={{
-                            backgroundColor: palette.surface,
-                            borderColor: presetId === 'minimal-clean' ? '#000000' : palette.border,
-                            color: palette.textMain,
-                          }}
-                        >
-                          <div className="flex text-amber-400 gap-0.5">
-                            {[...Array(5)].map((_, i) => <Star key={i} className={`w-3.5 h-3.5 ${i < review.rating ? 'fill-amber-400 text-amber-400' : 'opacity-25'}`} />)}
-                          </div>
-                          <p className="text-xs leading-relaxed" style={{ color: palette.textMuted }}>
-                            "{review.content}"
-                          </p>
-                          <div className="pt-2 border-t text-[11px] font-bold flex items-center gap-2" style={{ borderColor: palette.border, color: palette.textMain }}>
+                    <div className="space-y-2">
+                      <div
+                        ref={reviewsScrollRef}
+                        onMouseDown={handleReviewsMouseDown}
+                        onMouseMove={handleReviewsMouseMove}
+                        onMouseUp={handleReviewsMouseUpOrLeave}
+                        onMouseLeave={handleReviewsMouseUpOrLeave}
+                        className={`flex items-stretch gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2 select-none ${
+                          isDraggingReviews ? 'cursor-grabbing' : 'snap-x snap-mandatory scroll-smooth cursor-grab'
+                        }`}
+                      >
+                        {storeReviews.map((review) => {
+                          const contentText = String(review?.content || '');
+                          const isLongReview = contentText.length > 140;
+                          const isExpanded = Boolean(expandedReviewIds[review.id]);
+                          const reviewerName = review?.customer?.name || 'عميل';
+
+                          return (
                             <div
-                              className="w-6 h-6 rounded-full flex items-center justify-center"
-                              style={{ backgroundColor: palette.surfaceAlt, color: palette.textMuted }}
+                              key={review.id}
+                              className={`shrink-0 snap-start w-[82%] sm:w-[calc((100%-1rem)/2)] ${tabletCardWidthClass} ${desktopCardWidthClass} p-4 sm:p-5 rounded-2xl border flex flex-col justify-between text-right shadow-xs transition-colors ${
+                                presetId === 'minimal-clean' ? 'border-2 rounded-none' : ''
+                              }`}
+                              style={{
+                                backgroundColor: palette.surface,
+                                borderColor: presetId === 'minimal-clean' ? '#000000' : palette.border,
+                                color: palette.textMain,
+                              }}
                             >
-                              {review.customer.name.charAt(0)}
+                              <div className="space-y-2">
+                                <div className="flex text-amber-400 gap-0.5">
+                                  {[...Array(5)].map((_, i) => (
+                                    <Star
+                                      key={i}
+                                      className={`w-3.5 h-3.5 ${i < review.rating ? 'fill-amber-400 text-amber-400' : 'opacity-25'}`}
+                                    />
+                                  ))}
+                                </div>
+                                <p
+                                  className={`text-xs leading-relaxed break-words ${isExpanded ? '' : 'line-clamp-4'}`}
+                                  style={{ color: palette.textMuted }}
+                                >
+                                  "{contentText}"
+                                </p>
+                                {isLongReview && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (reviewsDragRef.current.moved) {
+                                        reviewsDragRef.current.moved = false;
+                                        return;
+                                      }
+                                      setExpandedReviewIds((prev) => ({
+                                        ...prev,
+                                        [review.id]: !prev[review.id],
+                                      }));
+                                    }}
+                                    className="text-[11px] font-bold hover:underline"
+                                    style={{ color: primaryColor }}
+                                  >
+                                    {isExpanded ? 'عرض أقل' : 'قراءة المزيد'}
+                                  </button>
+                                )}
+                              </div>
+
+                              <div
+                                className="pt-2.5 mt-3 border-t text-[11px] font-bold flex items-center gap-2"
+                                style={{ borderColor: palette.border, color: palette.textMain }}
+                              >
+                                <div
+                                  className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
+                                  style={{ backgroundColor: palette.surfaceAlt, color: palette.textMuted }}
+                                >
+                                  {getReviewerInitial(reviewerName)}
+                                </div>
+                                <span className="truncate">{reviewerName}</span>
+                                <CheckCircle2 className="w-3 h-3 text-green-500 mr-auto shrink-0" />
+                              </div>
                             </div>
-                            {review.customer.name}
-                            <CheckCircle2 className="w-3 h-3 text-green-500 mr-auto" />
-                          </div>
-                        </div>
-                      ))}
+                          );
+                        })}
+                      </div>
+
+                      {reviewCount > 1 && (
+                        <p className="text-[10px] text-center opacity-70 sm:hidden" style={{ color: palette.textMuted }}>
+                          اسحب أفقياً لعرض بقية التقييمات ←
+                        </p>
+                      )}
                     </div>
                   )}
                 </section>
