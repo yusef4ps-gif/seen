@@ -295,6 +295,18 @@ export default function CustomerAccountPage() {
     );
   }, [digitalItems, selectedDigitalId]);
 
+  const showConsultationsTab = isServiceStore || consultationItems.length > 0;
+  const showLibraryTab = isServiceStore || digitalItems.length > 0;
+
+  useEffect(() => {
+    if (loading || !store || !customer) return;
+    if (activeTab === 'library' && !showLibraryTab) {
+      setActiveTab('orders');
+    } else if (activeTab === 'consultations' && !showConsultationsTab) {
+      setActiveTab('orders');
+    }
+  }, [loading, store, customer, activeTab, showLibraryTab, showConsultationsTab]);
+
   const handleSelectTab = (nextTab: PortalTab) => {
     setActiveTab(nextTab);
     if (nextTab !== 'library') {
@@ -502,18 +514,6 @@ export default function CustomerAccountPage() {
   const fontFamily = parsedThemeConfig?.typography?.fontFamily || 'Tajawal';
   const providerTitle = parsedThemeConfig?.professionalTitle || store.category || '';
   const providerBio = parsedThemeConfig?.providerBio || store.description || '';
-
-  const showConsultationsTab = isServiceStore || consultationItems.length > 0;
-  const showLibraryTab = isServiceStore || digitalItems.length > 0;
-
-  React.useEffect(() => {
-    if (!store) return;
-    if (activeTab === 'library' && !showLibraryTab) {
-      setActiveTab('orders');
-    } else if (activeTab === 'consultations' && !showConsultationsTab) {
-      setActiveTab('orders');
-    }
-  }, [store, activeTab, showLibraryTab, showConsultationsTab]);
 
   const navItems: Array<{
     id: PortalTab;

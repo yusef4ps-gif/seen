@@ -1742,7 +1742,7 @@ export default function CustomerStorefrontPage({
 
       {/* 2. THEME-SPECIFIC HEADER NAVIGATION BAR */}
       <header
-        className="sticky top-0 z-40 backdrop-blur-md border-b transition-all"
+        className="sticky top-0 z-[45] backdrop-blur-md border-b transition-all"
         style={{
           backgroundColor: palette.headerBg,
           borderColor: palette.border,
@@ -2151,7 +2151,7 @@ export default function CustomerStorefrontPage({
               };
 
               return (
-                <section key={section.id} className="max-w-7xl mx-auto px-3 sm:px-8 mt-3 sm:mt-5 sticky top-14 sm:top-20 z-40 pt-1 pb-2">
+                <section key={section.id} className="max-w-7xl mx-auto px-3 sm:px-8 mt-3 sm:mt-5 sticky top-14 sm:top-20 z-30 pt-1 pb-2">
                   <div ref={catNavBarRef} className="relative">
                     <div
                       onScroll={() => setOpenCatDropdown(null)}
