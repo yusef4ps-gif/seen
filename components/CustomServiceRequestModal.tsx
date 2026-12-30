@@ -86,7 +86,7 @@ ${budget ? `💰 *الميزانية المقترحة:* ${budget} ${baseCurrency
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
       <div 
-        className="relative w-full max-w-lg bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl text-right overflow-hidden max-h-[90vh] overflow-y-auto"
+        className="relative w-full max-w-lg bg-white dark:bg-slateDark-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl text-right overflow-hidden max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Close Button */}
@@ -150,7 +150,7 @@ ${budget ? `💰 *الميزانية المقترحة:* ${budget} ${baseCurrency
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="مثال: د. عبدالله اليافعي"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-slate-900 dark:text-white placeholder:text-slate-400 text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                   />
                 </div>
 
@@ -166,7 +166,7 @@ ${budget ? `💰 *الميزانية المقترحة:* ${budget} ${baseCurrency
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="96777xxxxxxx"
                     dir="ltr"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-slate-900 dark:text-white placeholder:text-slate-400 text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                   />
                 </div>
               </div>
@@ -183,7 +183,7 @@ ${budget ? `💰 *الميزانية المقترحة:* ${budget} ${baseCurrency
                   value={serviceTitle}
                   onChange={(e) => setServiceTitle(e.target.value)}
                   placeholder="مثال: صياغة عقد تأسيس شركة تجارية / استشارة عقارية"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-slate-900 dark:text-white placeholder:text-slate-400 text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 />
               </div>
 
@@ -199,7 +199,7 @@ ${budget ? `💰 *الميزانية المقترحة:* ${budget} ${baseCurrency
                   value={details}
                   onChange={(e) => setDetails(e.target.value)}
                   placeholder="اشرح نطاق العمل، النقاط الأساسية، وأي شروط خاصة ترغب بتضمينها..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 resize-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-slate-900 dark:text-white placeholder:text-slate-400 text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 resize-none"
                 />
               </div>
 
@@ -216,7 +216,7 @@ ${budget ? `💰 *الميزانية المقترحة:* ${budget} ${baseCurrency
                       value={budget}
                       onChange={(e) => setBudget(e.target.value)}
                       placeholder="مثال: 500"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-slate-900 dark:text-white placeholder:text-slate-400 text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                     />
                     <span className="absolute left-3 top-2.5 text-xs font-bold text-slate-400">
                       {baseCurrency}
@@ -232,7 +232,7 @@ ${budget ? `💰 *الميزانية المقترحة:* ${budget} ${baseCurrency
                   <select
                     value={timeline}
                     onChange={(e) => setTimeline(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-slate-900 dark:text-white text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                   >
                     <option value="عاجل (خلال 24-48 ساعة)">عاجل (خلال 24-48 ساعة) ⚡</option>
                     <option value="خلال أسبوع">خلال أسبوع 🗓️</option>

@@ -3186,7 +3186,7 @@ export default function CustomerStorefrontPage({
       {/* Product Detail Modal */}
       {selectedProduct && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/70 backdrop-blur-sm animate-fadeIn p-0 sm:p-4">
-          <div className="relative w-full sm:max-w-lg bg-white dark:bg-slateDark-900 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-slide-up sm:animate-fadeIn max-h-[90vh] flex flex-col">
+          <div className="relative w-full sm:max-w-lg bg-white dark:bg-slateDark-900 text-slate-900 dark:text-slate-100 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-slide-up sm:animate-fadeIn max-h-[90vh] flex flex-col">
             
             <button
               onClick={() => setSelectedProduct(null)}
@@ -3848,7 +3848,7 @@ export default function CustomerStorefrontPage({
                         value={couponCode}
                         onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
                         placeholder="أدخل الكوبون هنا..."
-                        className="flex-1 px-3 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 uppercase font-bold tracking-wider"
+                        className="flex-1 px-3 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder:text-slate-400 uppercase font-bold tracking-wider"
                       />
                       <button
                         type="button"
@@ -3917,53 +3917,6 @@ export default function CustomerStorefrontPage({
 
             </form>
 
-          </div>
-        </div>
-      )}
-
-      {/* Review Modal */}
-      {showReviewModal && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4">
-          <div className="relative w-full max-w-md bg-white dark:bg-slateDark-900 rounded-3xl p-6 shadow-2xl">
-            <button
-              onClick={() => setShowReviewModal(false)}
-              className="absolute top-4 left-4 p-2 text-slate-400 hover:text-slate-700 bg-slate-100 rounded-full"
-            >
-              <X className="w-4 h-4" />
-            </button>
-            <h3 className="text-xl font-bold mb-2 text-right">إضافة تقييم جديد</h3>
-            <p className="text-xs text-slate-500 mb-6 text-right">يسعدنا سماع رأيك حول تجربتك معنا!</p>
-            
-            <div className="space-y-4 text-right">
-              <div>
-                <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">تقييمك</label>
-                <div className="flex gap-2 justify-center">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <button key={star} type="button" onClick={() => setReviewRating(star)}>
-                      <Star className={`w-8 h-8 ${star <= reviewRating ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
-                    </button>
-                  ))}
-                </div>
-              </div>
-              
-              <div>
-                <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">النص والتجربة</label>
-                <textarea
-                  value={reviewContent}
-                  onChange={(e) => setReviewContent(e.target.value)}
-                  className="w-full h-24 p-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-brand-500 text-right"
-                  placeholder="اكتب تقييمك هنا..."
-                />
-              </div>
-              
-              <button 
-                onClick={handleSubmitReview}
-                disabled={isSubmittingReview}
-                className="w-full py-3 rounded-xl bg-brand-600 text-white font-bold disabled:opacity-50"
-              >
-                {isSubmittingReview ? 'جاري الإرسال...' : 'إرسال التقييم'}
-              </button>
-            </div>
           </div>
         </div>
       )}
@@ -4134,23 +4087,23 @@ export default function CustomerStorefrontPage({
       {/* Review Modal */}
       {showReviewModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4">
-          <div className="relative w-full max-w-md bg-white dark:bg-slateDark-900 rounded-3xl p-6 shadow-2xl">
+          <div className="relative w-full max-w-md bg-white dark:bg-slateDark-900 text-slate-900 dark:text-slate-100 rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
             <button
               onClick={() => setShowReviewModal(false)}
-              className="absolute top-4 left-4 p-2 text-slate-400 hover:text-slate-700 bg-slate-100 rounded-full"
+              className="absolute top-4 left-4 p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-800 rounded-full transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
-            <h3 className="text-xl font-bold mb-2">إضافة تقييم جديد</h3>
-            <p className="text-xs text-slate-500 mb-6">يسعدنا سماع رأيك حول تجربتك معنا!</p>
+            <h3 className="text-xl font-bold mb-2 text-right text-slate-900 dark:text-white">إضافة تقييم جديد</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-6 text-right">يسعدنا سماع رأيك حول تجربتك معنا!</p>
             
-            <div className="space-y-4">
+            <div className="space-y-4 text-right">
               <div>
                 <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">تقييمك</label>
                 <div className="flex gap-2 justify-center">
                   {[1, 2, 3, 4, 5].map((star) => (
                     <button key={star} type="button" onClick={() => setReviewRating(star)}>
-                      <Star className={`w-8 h-8 ${star <= reviewRating ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
+                      <Star className={`w-8 h-8 ${star <= reviewRating ? 'fill-amber-400 text-amber-400' : 'text-slate-300 dark:text-slate-600'}`} />
                     </button>
                   ))}
                 </div>
@@ -4161,7 +4114,7 @@ export default function CustomerStorefrontPage({
                 <textarea
                   value={reviewContent}
                   onChange={(e) => setReviewContent(e.target.value)}
-                  className="w-full h-24 p-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-brand-500"
+                  className="w-full h-24 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 text-sm focus:outline-none focus:border-brand-500 text-right"
                   placeholder="اكتب تقييمك هنا..."
                 />
               </div>
@@ -4169,7 +4122,7 @@ export default function CustomerStorefrontPage({
               <button 
                 onClick={handleSubmitReview}
                 disabled={isSubmittingReview}
-                className="w-full py-3 rounded-xl bg-brand-600 text-white font-bold disabled:opacity-50"
+                className="w-full py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold disabled:opacity-50 transition-colors"
               >
                 {isSubmittingReview ? 'جاري الإرسال...' : 'إرسال التقييم'}
               </button>
@@ -4242,9 +4195,10 @@ export default function CustomerStorefrontPage({
       />
 
       {/* Order Success Modal */}
+      {/* Order Success Modal */}
       {orderSuccess && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="relative bg-white dark:bg-slate-900 w-full max-w-md rounded-3xl p-8 text-center shadow-2xl animate-in zoom-in-95 duration-300">
+          <div className="relative bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 w-full max-w-md rounded-3xl p-8 text-center shadow-2xl animate-in zoom-in-95 duration-300">
             <button
               onClick={() => setOrderSuccess(null)}
               className="absolute top-4 left-4 p-2 text-slate-400 hover:text-slate-700 bg-slate-100 dark:bg-slate-800 rounded-full"

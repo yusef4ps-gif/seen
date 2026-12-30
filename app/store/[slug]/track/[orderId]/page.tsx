@@ -523,7 +523,7 @@ export default function OrderTrackingPage() {
       {/* نافذة طلب الاسترجاع */}
       {isReturnModalOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+          <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 w-full max-w-md rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
             <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-900/50">
               <h3 className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <RotateCcw className="w-5 h-5 text-brand-600" />
@@ -567,7 +567,7 @@ export default function OrderTrackingPage() {
                   value={returnReason}
                   onChange={(e) => setReturnReason(e.target.value)}
                   placeholder="اكتب سبب رغبتك في إرجاع المنتجات..."
-                  className="w-full h-24 p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm outline-none focus:border-brand-500 dark:focus:border-brand-500 transition-all resize-none"
+                  className="w-full h-24 p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 text-sm outline-none focus:border-brand-500 dark:focus:border-brand-500 transition-all resize-none"
                 />
               </div>
 
