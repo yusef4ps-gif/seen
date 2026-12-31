@@ -431,41 +431,66 @@ async function createAuthoritativeOrderInner(
             const dbProd = productMap.get(item.productId);
             if (!dbProd) continue;
 
-            if (dbProd.stock > 0) {
-              const prodStockRes = await tx.product.updateMany({
-                where: { id: dbProd.id, stock: { gte: qty } },
-                data: {
-                  stock: { decrement: qty },
-                  salesCount: { increment: qty },
-                },
-              });
-              if (prodStockRes.count === 0) {
+            const hasVariants = dbProd.variants.length > 0;
+            const isUnlimitedService =
+              (isServiceStore && dbProd.stock >= 9999 && dbProd.lowStockAlert === 0) ||
+              (isServiceStore && dbProd.stock === 0 && dbProd.lowStockAlert === 0 && !hasVariants);
+
+            if (!isUnlimitedService) {
+              if (item.variantId) {
+                const dbVariant = dbProd.variants.find((v) => v.id === item.variantId);
+                if (dbVariant) {
+                  if (dbVariant.stock <= 0) {
+                    throw new OrderValidationError(
+                      `عذراً، نفذت كمية الخيار المحدد "${dbVariant.name}" من "${dbProd.name}".`,
+                      409
+                    );
+                  }
+                  const varStockRes = await tx.productVariant.updateMany({
+                    where: { id: dbVariant.id, stock: { gte: qty } },
+                    data: { stock: { decrement: qty } },
+                  });
+                  if (varStockRes.count === 0) {
+                    throw new OrderValidationError(
+                      `عذراً، الخيار المحدد "${dbVariant.name}" من "${dbProd.name}" نفد للتو.`,
+                      409
+                    );
+                  }
+                }
+              }
+
+              if (!hasVariants && dbProd.stock <= 0) {
                 throw new OrderValidationError(
-                  `عذراً، الكمية المتوفرة من المنتج "${dbProd.name}" غير كافية لإتمام الطلب.`,
+                  `عذراً، نفذت كمية المنتج "${dbProd.name}" من المخزون.`,
                   409
                 );
+              }
+
+              if (dbProd.stock > 0) {
+                const prodStockRes = await tx.product.updateMany({
+                  where: { id: dbProd.id, stock: { gte: qty } },
+                  data: {
+                    stock: { decrement: qty },
+                    salesCount: { increment: qty },
+                  },
+                });
+                if (prodStockRes.count === 0) {
+                  throw new OrderValidationError(
+                    `عذراً، الكمية المتوفرة من المنتج "${dbProd.name}" غير كافية لإتمام الطلب.`,
+                    409
+                  );
+                }
+              } else {
+                await tx.product.updateMany({
+                  where: { id: dbProd.id },
+                  data: { salesCount: { increment: qty } },
+                });
               }
             } else {
               await tx.product.updateMany({
                 where: { id: dbProd.id },
                 data: { salesCount: { increment: qty } },
               });
-            }
-
-            if (item.variantId) {
-              const dbVariant = dbProd.variants.find((v) => v.id === item.variantId);
-              if (dbVariant && dbVariant.stock > 0) {
-                const varStockRes = await tx.productVariant.updateMany({
-                  where: { id: dbVariant.id, stock: { gte: qty } },
-                  data: { stock: { decrement: qty } },
-                });
-                if (varStockRes.count === 0) {
-                  throw new OrderValidationError(
-                    `عذراً، الخيار المحدد "${dbVariant.name}" من "${dbProd.name}" نفد للتو.`,
-                    409
-                  );
-                }
-              }
             }
           }
 

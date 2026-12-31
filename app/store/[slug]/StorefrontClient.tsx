@@ -26,6 +26,7 @@ import BrandLogo from '@/components/BrandLogo';
 import LegalPagesModal from '@/components/LegalPagesModal';
 import { submitStoreReviewAction, getPublishedReviewsAction } from '@/app/actions/review';
 import { formatCurrency, convertCurrency, DEFAULT_CURRENCIES } from '@/lib/currency-engine';
+import { resolveProductStockStatus } from '@/lib/inventory-engine';
 import { generateWhatsAppOrderMessage } from '@/lib/ai-generator';
 import { THEME_PRESETS } from '@/lib/theme-presets';
 import { resolveStorePalette } from '@/lib/theme-colors';
@@ -1237,14 +1238,24 @@ export default function CustomerStorefrontPage({
     return formatCurrency(converted, activeCurrency);
   };
 
+  const selectedProductStockInfo = selectedProduct
+    ? resolveProductStockStatus(selectedProduct, selectedVariant, isServiceStore)
+    : null;
+
   // Add to cart handler
   const handleAddToCart = (product: Product, variant?: ProductVariant, quantity: number = 1) => {
+    const stockStatus = resolveProductStockStatus(product, variant, isServiceStore);
+    if (stockStatus.isOut) {
+      toast.error('عذراً، نفذت كمية هذا المنتج حالياً');
+      return;
+    }
+
     const basePrice = variant?.priceOverride || product.price;
     const variantId = variant?.id;
     const variantName = variant?.name;
 
     // For service stores, quantity is strictly locked to 1
-    const finalQuantity = isServiceStore ? 1 : quantity;
+    const finalQuantity = isServiceStore ? 1 : Math.max(1, quantity);
 
     const existingIndex = cart.findIndex(
       (item) => item.productId === product.id && item.variantId === variantId
@@ -1262,11 +1273,19 @@ export default function CustomerStorefrontPage({
         toast.success('تم تحديد الخدمة للحجز', { icon: '💼' });
         return;
       }
+      if (!stockStatus.isUnlimited && cart[existingIndex].quantity + finalQuantity > stockStatus.availableStock) {
+        toast.error(`عذراً، الكمية المتبقية في المخزون هي ${stockStatus.availableStock} فقط`);
+        return;
+      }
       const updated = [...cart];
       updated[existingIndex].quantity += finalQuantity;
       updated[existingIndex].total = updated[existingIndex].quantity * basePrice;
       setCart(updated);
     } else {
+      if (!stockStatus.isUnlimited && finalQuantity > stockStatus.availableStock) {
+        toast.error(`عذراً، الكمية المتبقية في المخزون هي ${stockStatus.availableStock} فقط`);
+        return;
+      }
       const newItem: OrderItem = {
         productId: product.id,
         productName: product.name,
@@ -1305,6 +1324,23 @@ export default function CustomerStorefrontPage({
       return;
     }
     const updated = [...cart];
+    const targetItem = updated[index];
+    if (!targetItem) return;
+
+    if (delta > 0) {
+      const matchedProduct = products.find((p) => p.id === targetItem.productId);
+      const matchedVariant = targetItem.variantId
+        ? matchedProduct?.variants?.find((v) => v.id === targetItem.variantId)
+        : undefined;
+      if (matchedProduct) {
+        const stockStatus = resolveProductStockStatus(matchedProduct, matchedVariant, isServiceStore);
+        if (!stockStatus.isUnlimited && targetItem.quantity + delta > stockStatus.availableStock) {
+          toast.error(`الحد الأقصى المتوفر في المخزون هو ${stockStatus.availableStock}`);
+          return;
+        }
+      }
+    }
+
     updated[index].quantity += delta;
     if (updated[index].quantity <= 0) {
       setCart(cart.filter((_, i) => i !== index));
@@ -2665,8 +2701,9 @@ export default function CustomerStorefrontPage({
                   ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-6">
                       {filteredProducts.map((prod) => {
-                        const isLow = prod.stock <= 3 && prod.stock > 0;
-                        const isOut = prod.stock === 0;
+                        const stockInfo = resolveProductStockStatus(prod, undefined, isServiceStore);
+                        const isLow = stockInfo.isLow;
+                        const isOut = stockInfo.isOut;
 
                         // 1. Tech Cyber Product Card
                         if (presetId === 'tech-modern') {
@@ -2678,25 +2715,43 @@ export default function CustomerStorefrontPage({
                                 <div 
                                 onClick={() => {
                                   setSelectedProduct(prod);
-                                  setSelectedVariant(prod.variants && prod.variants.length > 0 ? prod.variants[0] : null);
+                                  setSelectedVariant(prod.variants && prod.variants.length > 0 ? (prod.variants.find((v) => v.stock > 0) || prod.variants[0]) : null);
                                   setItemQuantity(1);
                                 }}
                                 className="relative aspect-square w-full overflow-hidden bg-slate-950 cursor-pointer"
                               >
                                 {prod.images?.[0] ? (
-                                  <img src={prod.images[0]} alt={prod.name} className="w-full h-full object-cover hover:scale-105 transition-transform" />
+                                  <img src={prod.images[0]} alt={prod.name} className={`w-full h-full object-cover hover:scale-105 transition-transform ${isOut ? 'opacity-50 grayscale-[35%]' : ''}`} />
                                 ) : (
-                                  <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-slate-900 to-slate-950 text-cyan-500/70">
+                                  <div className={`w-full h-full flex items-center justify-center bg-gradient-to-br from-slate-900 to-slate-950 text-cyan-500/70 ${isOut ? 'opacity-50' : ''}`}>
                                     <Cpu className="w-10 h-10" />
                                   </div>
                                 )}
                                 <div className="absolute top-2 right-2 px-2 py-0.5 rounded bg-cyan-950/90 text-cyan-400 border border-cyan-500/40 text-[9px] font-mono font-bold">
                                   TECH SPEC
                                 </div>
+                                {isOut ? (
+                                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[10px] font-black shadow-md">
+                                    {stockInfo.cardBadgeText}
+                                  </span>
+                                ) : isLow ? (
+                                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-lg bg-amber-500 text-slate-950 text-[10px] font-black shadow-md flex items-center gap-1">
+                                    <Flame className="w-3 h-3" />
+                                    <span>{stockInfo.cardBadgeText}</span>
+                                  </span>
+                                ) : null}
                               </div>
 
                               <div className="p-3 space-y-2 text-right">
-                                <div className="text-[10px] text-cyan-400 font-mono">{prod.category}</div>
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-[10px] text-cyan-400 font-mono truncate">{prod.category}</span>
+                                  {isOut && (
+                                    <span className="text-[10px] font-bold text-rose-400 shrink-0">نفذت الكمية</span>
+                                  )}
+                                  {!isOut && isLow && (
+                                    <span className="text-[10px] font-bold text-amber-400 shrink-0">{stockInfo.cardBadgeText}</span>
+                                  )}
+                                </div>
                                 <h4 className="text-xs sm:text-sm font-bold text-white line-clamp-1">{prod.name}</h4>
                                 <div className="text-xs sm:text-base font-black text-cyan-300 font-mono">
                                   {getFormattedPrice(prod.price)}
@@ -2704,11 +2759,23 @@ export default function CustomerStorefrontPage({
 
                                 <button
                                   disabled={isOut}
-                                  onClick={() => handleAddToCart(prod, undefined, 1)}
-                                  className="w-full py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-mono font-bold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-cyan-600/20"
+                                  onClick={() => {
+                                    if (prod.variants && prod.variants.length > 0) {
+                                      setSelectedProduct(prod);
+                                      setSelectedVariant(prod.variants.find((v) => v.stock > 0) || prod.variants[0]);
+                                      setItemQuantity(1);
+                                    } else {
+                                      handleAddToCart(prod, undefined, 1);
+                                    }
+                                  }}
+                                  className={`w-full py-2 rounded-xl font-mono font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
+                                    isOut
+                                      ? 'bg-slate-800 text-rose-300 border border-rose-500/30 cursor-not-allowed opacity-80'
+                                      : 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-md shadow-cyan-600/20'
+                                  }`}
                                 >
-                                  <Plus className="w-3.5 h-3.5" />
-                                  <span>BUY NOW</span>
+                                  {!isOut && <Plus className="w-3.5 h-3.5" />}
+                                  <span>{isOut ? 'نفذت الكمية' : 'BUY NOW'}</span>
                                 </button>
                               </div>
                             </div>
@@ -2725,25 +2792,39 @@ export default function CustomerStorefrontPage({
                               <div 
                                 onClick={() => {
                                   setSelectedProduct(prod);
-                                  setSelectedVariant(prod.variants && prod.variants.length > 0 ? prod.variants[0] : null);
+                                  setSelectedVariant(prod.variants && prod.variants.length > 0 ? (prod.variants.find((v) => v.stock > 0) || prod.variants[0]) : null);
                                   setItemQuantity(1);
                                 }}
                                 className="relative aspect-square w-full overflow-hidden bg-[#faf6f0] cursor-pointer"
                               >
                                 {prod.images?.[0] ? (
-                                  <img src={prod.images[0]} alt={prod.name} className="w-full h-full object-cover" />
+                                  <img src={prod.images[0]} alt={prod.name} className={`w-full h-full object-cover ${isOut ? 'opacity-50 grayscale-[35%]' : ''}`} />
                                 ) : (
-                                  <div className="w-full h-full flex items-center justify-center bg-[#faf6f0] text-amber-800/60">
+                                  <div className={`w-full h-full flex items-center justify-center bg-[#faf6f0] text-amber-800/60 ${isOut ? 'opacity-50' : ''}`}>
                                     <Coffee className="w-10 h-10" />
                                   </div>
                                 )}
                                 <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-amber-900 text-amber-100 text-[9px] font-bold">
                                   محصول فاخر ☕
                                 </div>
+                                {isOut ? (
+                                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black shadow-xs">
+                                    {stockInfo.cardBadgeText}
+                                  </span>
+                                ) : isLow ? (
+                                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold shadow-xs flex items-center gap-0.5">
+                                    <Flame className="w-3 h-3" />
+                                    <span>{stockInfo.cardBadgeText}</span>
+                                  </span>
+                                ) : null}
                               </div>
 
                               <div className="p-3 space-y-2 text-right">
-                                <div className="text-[10px] text-amber-800 font-semibold">حراز وبني مطر</div>
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-[10px] text-amber-800 font-semibold">حراز وبني مطر</span>
+                                  {isOut && <span className="text-[10px] font-bold text-rose-600">نفذت الكمية</span>}
+                                  {!isOut && isLow && <span className="text-[10px] font-bold text-amber-700">{stockInfo.cardBadgeText}</span>}
+                                </div>
                                 <h4 className="text-xs sm:text-sm font-bold line-clamp-1">{prod.name}</h4>
                                 <div className="text-xs sm:text-base font-black text-[#78350f]">
                                   {getFormattedPrice(prod.price)}
@@ -2751,11 +2832,19 @@ export default function CustomerStorefrontPage({
 
                                 <button
                                   disabled={isOut}
-                                  onClick={() => handleAddToCart(prod, undefined, 1)}
-                                  className="w-full py-2 rounded-xl bg-[#78350f] hover:bg-[#5a270a] text-white font-bold text-xs flex items-center justify-center gap-1"
+                                  onClick={() => {
+                                    if (prod.variants && prod.variants.length > 0) {
+                                      setSelectedProduct(prod);
+                                      setSelectedVariant(prod.variants.find((v) => v.stock > 0) || prod.variants[0]);
+                                      setItemQuantity(1);
+                                    } else {
+                                      handleAddToCart(prod, undefined, 1);
+                                    }
+                                  }}
+                                  className="w-full py-2 rounded-xl bg-[#78350f] hover:bg-[#5a270a] text-white font-bold text-xs flex items-center justify-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
-                                  <Plus className="w-3.5 h-3.5" />
-                                  <span>طلب المحصول</span>
+                                  {!isOut && <Plus className="w-3.5 h-3.5" />}
+                                  <span>{isOut ? 'نفذت الكمية' : 'طلب المحصول'}</span>
                                 </button>
                               </div>
                             </div>
@@ -2817,6 +2906,14 @@ export default function CustomerStorefrontPage({
                                   <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-emerald-600/95 text-white text-[10px] font-black shadow-md flex items-center gap-1 backdrop-blur-xs">
                                     <CheckCircle2 className="w-3 h-3" />
                                     <span>{owned.isSubscription ? 'اشتراك مفعل' : 'في مكتبتك'}</span>
+                                  </div>
+                                )}
+                                {!owned?.isActive && !stockInfo.isUnlimited && (isOut || isLow) && (
+                                  <div className={`absolute bottom-3 right-3 px-2.5 py-1 rounded-full text-white text-[10px] font-black shadow-md flex items-center gap-1 ${
+                                    isOut ? 'bg-rose-600' : 'bg-amber-500 text-slate-950'
+                                  }`}>
+                                    {!isOut && <Flame className="w-3 h-3" />}
+                                    <span>{stockInfo.cardBadgeText}</span>
                                   </div>
                                 )}
                               </div>
@@ -2907,8 +3004,9 @@ export default function CustomerStorefrontPage({
                                     </Link>
                                   ) : (
                                     <button
-                                      disabled={isSubmittingOrder}
+                                      disabled={isSubmittingOrder || isOut}
                                       onClick={() => {
+                                        if (isOut) return;
                                         if (isFree && prod.digitalFileUrl) {
                                           handleFreeDigitalProductClick(prod);
                                         } else {
@@ -2916,12 +3014,14 @@ export default function CustomerStorefrontPage({
                                           setIsCheckoutOpen(true);
                                         }
                                       }}
-                                      className="w-full py-2.5 sm:py-3 rounded-2xl text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all disabled:opacity-60"
-                                      style={{ backgroundColor: primaryColor, boxShadow: `0 8px 20px -4px ${primaryColor}40` }}
+                                      className="w-full py-2.5 sm:py-3 rounded-2xl text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all disabled:opacity-55 disabled:cursor-not-allowed"
+                                      style={{ backgroundColor: isOut ? '#e11d48' : primaryColor, boxShadow: isOut ? undefined : `0 8px 20px -4px ${primaryColor}40` }}
                                     >
-                                      {isFree && prod.digitalFileUrl ? <Download className="w-4 h-4" /> : <CalendarCheck className="w-4 h-4" />}
+                                      {!isOut && (isFree && prod.digitalFileUrl ? <Download className="w-4 h-4" /> : <CalendarCheck className="w-4 h-4" />)}
                                       <span>
-                                        {owned?.isExpired
+                                        {isOut
+                                          ? 'نفذت الكمية'
+                                          : owned?.isExpired
                                           ? 'تجديد الاشتراك الآن 🔄'
                                           : isFree
                                           ? (prod.digitalFileUrl ? (isSubmittingOrder ? 'جاري التجهيز ⚡...' : 'تحميل المنتج مجاناً ⚡') : 'طلب الخدمة مجاناً 🎁')
@@ -2949,18 +3049,27 @@ export default function CustomerStorefrontPage({
                               <div 
                                 onClick={() => {
                                   setSelectedProduct(prod);
-                                  setSelectedVariant(prod.variants && prod.variants.length > 0 ? prod.variants[0] : null);
+                                  setSelectedVariant(prod.variants && prod.variants.length > 0 ? (prod.variants.find((v) => v.stock > 0) || prod.variants[0]) : null);
                                   setItemQuantity(1);
                                 }}
                                 className="relative aspect-square w-full overflow-hidden bg-slate-100 cursor-pointer border-b-2 border-black"
                               >
                                 {prod.images?.[0] ? (
-                                  <img src={prod.images[0]} alt={prod.name} className="w-full h-full object-cover" />
+                                  <img src={prod.images[0]} alt={prod.name} className={`w-full h-full object-cover ${isOut ? 'opacity-50 grayscale-[35%]' : ''}`} />
                                 ) : (
-                                  <div className="w-full h-full flex items-center justify-center bg-slate-50 text-slate-400">
+                                  <div className={`w-full h-full flex items-center justify-center bg-slate-50 text-slate-400 ${isOut ? 'opacity-50' : ''}`}>
                                     <ShoppingBag className="w-10 h-10" />
                                   </div>
                                 )}
+                                {isOut ? (
+                                  <span className="absolute bottom-2 right-2 px-2 py-0.5 bg-rose-600 text-white text-[10px] font-black">
+                                    {stockInfo.cardBadgeText}
+                                  </span>
+                                ) : isLow ? (
+                                  <span className="absolute bottom-2 right-2 px-2 py-0.5 bg-amber-400 text-black border border-black text-[10px] font-black">
+                                    {stockInfo.cardBadgeText}
+                                  </span>
+                                ) : null}
                               </div>
 
                               <div className="p-3 space-y-2 text-right">
@@ -2971,10 +3080,18 @@ export default function CustomerStorefrontPage({
 
                                 <button
                                   disabled={isOut}
-                                  onClick={() => handleAddToCart(prod, undefined, 1)}
-                                  className="w-full py-2 bg-black hover:bg-slate-800 text-white font-black text-xs flex items-center justify-center gap-1 rounded-none"
+                                  onClick={() => {
+                                    if (prod.variants && prod.variants.length > 0) {
+                                      setSelectedProduct(prod);
+                                      setSelectedVariant(prod.variants.find((v) => v.stock > 0) || prod.variants[0]);
+                                      setItemQuantity(1);
+                                    } else {
+                                      handleAddToCart(prod, undefined, 1);
+                                    }
+                                  }}
+                                  className="w-full py-2 bg-black hover:bg-slate-800 text-white font-black text-xs flex items-center justify-center gap-1 rounded-none disabled:bg-rose-700 disabled:opacity-75 disabled:cursor-not-allowed"
                                 >
-                                  <span>[+] ADD TO CART</span>
+                                  <span>{isOut ? 'نفذت الكمية' : '[+] ADD TO CART'}</span>
                                 </button>
                               </div>
                             </div>
@@ -2996,7 +3113,7 @@ export default function CustomerStorefrontPage({
                             <div
                               onClick={() => {
                                 setSelectedProduct(prod);
-                                setSelectedVariant(prod.variants && prod.variants.length > 0 ? prod.variants[0] : null);
+                                setSelectedVariant(prod.variants && prod.variants.length > 0 ? (prod.variants.find((v) => v.stock > 0) || prod.variants[0]) : null);
                                 setItemQuantity(1);
                               }}
                               className="relative aspect-square w-full overflow-hidden cursor-pointer"
@@ -3006,11 +3123,11 @@ export default function CustomerStorefrontPage({
                                 <img 
                                   src={prod.images[0]} 
                                   alt={prod.name}
-                                  className="w-full h-full object-cover" 
+                                  className={`w-full h-full object-cover ${isOut ? 'opacity-50 grayscale-[35%]' : ''}`} 
                                 />
                               ) : (
                                 <div
-                                  className="w-full h-full flex items-center justify-center"
+                                  className={`w-full h-full flex items-center justify-center ${isOut ? 'opacity-50' : ''}`}
                                   style={{ background: `linear-gradient(135deg, ${primaryColor}12, ${secondaryColor}18)` }}
                                 >
                                   <ShoppingBag className="w-10 h-10 opacity-70" style={{ color: primaryColor }} />
@@ -3023,23 +3140,30 @@ export default function CustomerStorefrontPage({
                                 </span>
                               )}
 
-                              {isLow && (
-                                <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[8px] sm:text-[10px] font-bold shadow-xs flex items-center gap-0.5">
-                                  <Flame className="w-2.5 h-2.5 animate-bounce" />
-                                  <span>بقي {prod.stock}!</span>
+                              {isOut ? (
+                                <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[9px] sm:text-[10px] font-black shadow-xs">
+                                  {stockInfo.cardBadgeText}
                                 </span>
-                              )}
+                              ) : isLow ? (
+                                <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-amber-500 text-white text-[8px] sm:text-[10px] font-bold shadow-xs flex items-center gap-0.5">
+                                  <Flame className="w-2.5 h-2.5 animate-bounce" />
+                                  <span>{stockInfo.cardBadgeText}</span>
+                                </span>
+                              ) : null}
                             </div>
 
                             <div className="p-2.5 sm:p-5 flex-1 flex flex-col justify-between space-y-2 sm:space-y-3 text-right">
                               <div>
-                                <div className="flex justify-between items-center text-[9px] sm:text-[10px] font-medium mb-0.5" style={{ color: palette.textMuted }}>
-                                  <span>{prod.category}</span>
+                                <div className="flex justify-between items-center text-[9px] sm:text-[10px] font-medium mb-0.5 gap-1" style={{ color: palette.textMuted }}>
+                                  <span className="truncate">{prod.category}</span>
+                                  {!isOut && isLow && (
+                                    <span className="text-amber-500 font-bold shrink-0">{stockInfo.cardBadgeText}</span>
+                                  )}
                                 </div>
                                 <h3
                                   onClick={() => {
                                     setSelectedProduct(prod);
-                                    setSelectedVariant(prod.variants && prod.variants.length > 0 ? prod.variants[0] : null);
+                                    setSelectedVariant(prod.variants && prod.variants.length > 0 ? (prod.variants.find((v) => v.stock > 0) || prod.variants[0]) : null);
                                     setItemQuantity(1);
                                   }}
                                   className="text-xs sm:text-sm font-bold line-clamp-2 cursor-pointer"
@@ -3081,13 +3205,23 @@ export default function CustomerStorefrontPage({
                                       </Link>
                                     );
                                   }
+                                  if (isOut) {
+                                    return (
+                                      <span
+                                        className="px-2 py-1 text-[10px] sm:text-[11px] font-black bg-rose-500/15 text-rose-500 border border-rose-500/30 shrink-0"
+                                        style={{ borderRadius: buttonRadiusClass === 'rounded-full' ? '9999px' : '10px' }}
+                                      >
+                                        نفذت الكمية
+                                      </span>
+                                    );
+                                  }
                                   return (
                                     <button
                                       disabled={isOut}
                                       onClick={() => {
                                         if (prod.variants && prod.variants.length > 0) {
                                           setSelectedProduct(prod);
-                                          setSelectedVariant(prod.variants[0]);
+                                          setSelectedVariant(prod.variants.find((v) => v.stock > 0) || prod.variants[0]);
                                           setItemQuantity(1);
                                         } else {
                                           handleAddToCart(prod, undefined, 1);
@@ -3389,6 +3523,18 @@ export default function CustomerStorefrontPage({
                   <div className="text-lg sm:text-xl font-black mt-1" style={{ color: primaryColor }}>
                     {getFormattedPrice(selectedVariant?.priceOverride || selectedProduct.price)}
                   </div>
+                  {selectedProductStockInfo && (selectedProductStockInfo.isOut || selectedProductStockInfo.isLow) && (
+                    <div
+                      className={`mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black border ${
+                        selectedProductStockInfo.isOut
+                          ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                          : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                      }`}
+                    >
+                      {!selectedProductStockInfo.isOut && <Flame className="w-3.5 h-3.5 shrink-0" />}
+                      <span>{selectedProductStockInfo.detailBadgeText}</span>
+                    </div>
+                  )}
                 </div>
 
                 {selectedProduct.tags && selectedProduct.tags.some((t: string) => t === 'service:consultation' || t.startsWith('sessions:')) && (
@@ -3467,20 +3613,32 @@ export default function CustomerStorefrontPage({
                       اختر المقاس / اللون:
                     </label>
                     <div className="flex flex-wrap gap-2">
-                      {selectedProduct.variants.map((v) => (
-                        <button
-                          key={v.id}
-                          onClick={() => setSelectedVariant(v)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                            selectedVariant?.id === v.id
-                              ? 'text-white shadow-sm'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                          }`}
-                          style={{ backgroundColor: selectedVariant?.id === v.id ? primaryColor : undefined }}
-                        >
-                          {v.name}
-                        </button>
-                      ))}
+                      {selectedProduct.variants.map((v) => {
+                        const vOut = !selectedProductStockInfo?.isUnlimited && (Number(v.stock) || 0) <= 0;
+                        return (
+                          <button
+                            key={v.id}
+                            onClick={() => {
+                              setSelectedVariant(v);
+                              if (!selectedProductStockInfo?.isUnlimited && (Number(v.stock) || 0) > 0) {
+                                setItemQuantity((q) => Math.min(q, Number(v.stock)));
+                              } else {
+                                setItemQuantity(1);
+                              }
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                              selectedVariant?.id === v.id
+                                ? 'text-white shadow-sm'
+                                : vOut
+                                  ? 'bg-rose-50 dark:bg-rose-950/30 text-rose-500 border border-rose-200 dark:border-rose-900/50'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                            }`}
+                            style={{ backgroundColor: selectedVariant?.id === v.id ? (vOut ? '#e11d48' : primaryColor) : undefined }}
+                          >
+                            {v.name}{vOut ? ' (نفد)' : ''}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -3488,7 +3646,7 @@ export default function CustomerStorefrontPage({
             </div>
 
             <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2.5 bg-white dark:bg-slateDark-900">
-              {!isServiceStore && !(customerOwnedMap.get(selectedProduct.id)?.isActive) && (
+              {!isServiceStore && !(customerOwnedMap.get(selectedProduct.id)?.isActive) && !selectedProductStockInfo?.isOut && (
                 <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
                   <button
                     onClick={() => setItemQuantity(Math.max(1, itemQuantity - 1))}
@@ -3498,8 +3656,18 @@ export default function CustomerStorefrontPage({
                   </button>
                   <span className="px-2 text-xs font-bold">{itemQuantity}</span>
                   <button
-                    onClick={() => setItemQuantity(itemQuantity + 1)}
-                    className="p-2 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                    disabled={Boolean(selectedProductStockInfo && !selectedProductStockInfo.isUnlimited && itemQuantity >= selectedProductStockInfo.availableStock)}
+                    onClick={() => {
+                      const maxStock = selectedProductStockInfo && !selectedProductStockInfo.isUnlimited
+                        ? selectedProductStockInfo.availableStock
+                        : Infinity;
+                      if (itemQuantity >= maxStock) {
+                        toast.error(`المتبقي في المخزون ${maxStock} فقط`);
+                        return;
+                      }
+                      setItemQuantity(itemQuantity + 1);
+                    }}
+                    className="p-2 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-40"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
@@ -3538,18 +3706,19 @@ export default function CustomerStorefrontPage({
                 );
                 return (
                   <button
-                    disabled={isSubmittingOrder}
+                    disabled={isSubmittingOrder || Boolean(selectedProductStockInfo?.isOut && !owned?.isExpired)}
                     onClick={() => {
+                      if (selectedProductStockInfo?.isOut && !owned?.isExpired) return;
                       if (isSelectedFreeDigital) {
                         handleFreeDigitalProductClick(selectedProduct);
                       } else {
                         handleAddToCart(selectedProduct, selectedVariant || undefined, isServiceStore ? 1 : itemQuantity);
                       }
                     }}
-                    className="flex-1 py-3 px-4 rounded-xl font-bold text-xs sm:text-sm text-white shadow-md flex items-center justify-center gap-2 disabled:opacity-60"
-                    style={{ backgroundColor: primaryColor }}
+                    className="flex-1 py-3 px-4 rounded-xl font-bold text-xs sm:text-sm text-white shadow-md flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                    style={{ backgroundColor: selectedProductStockInfo?.isOut && !owned?.isExpired ? '#e11d48' : primaryColor }}
                   >
-                    {isSelectedFreeDigital ? (
+                    {selectedProductStockInfo?.isOut && !owned?.isExpired ? null : isSelectedFreeDigital ? (
                       <Download className="w-4 h-4" />
                     ) : isServiceStore ? (
                       <Briefcase className="w-4 h-4" />
@@ -3557,7 +3726,9 @@ export default function CustomerStorefrontPage({
                       <ShoppingCart className="w-4 h-4" />
                     )}
                     <span>
-                      {owned?.isExpired
+                      {selectedProductStockInfo?.isOut && !owned?.isExpired
+                        ? 'نفذت الكمية حالياً'
+                        : owned?.isExpired
                         ? 'تجديد الاشتراك 🔄'
                         : isSelectedFreeDigital
                         ? 'تحميل المنتج مجاناً ⚡'

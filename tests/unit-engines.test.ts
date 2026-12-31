@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { convertCurrency, formatCurrency } from '../lib/currency-engine';
-import { calculateInventoryOverview } from '../lib/inventory-engine';
+import { calculateInventoryOverview, resolveProductStockStatus } from '../lib/inventory-engine';
 import { isAiAllowedForStore } from '../lib/ai-access';
 import { isStoreFeatureAllowed, resolveStorePermissionsSummary } from '../lib/store-permissions';
 import {
@@ -962,4 +962,53 @@ test('store-helpers: automatic 1-month renewal and manual subscription date-rang
   // Reject inverted manual range (end < start)
   const invalidManual = validateManualSubscriptionRange('2027-02-15', '2026-12-30');
   assert.equal(invalidManual.valid, false);
+});
+
+test('inventory-engine: resolveProductStockStatus detects out-of-stock, low-stock threshold, variants, and unlimited services', () => {
+  // Out of stock (stock = 0)
+  const outRes = resolveProductStockStatus({ stock: 0, lowStockAlert: 5 });
+  assert.equal(outRes.isOut, true);
+  assert.equal(outRes.isLow, false);
+  assert.equal(outRes.cardBadgeText, 'نفذت الكمية');
+  assert.equal(outRes.detailBadgeText, 'نفذت الكمية حالياً');
+
+  // Low stock respecting merchant lowStockAlert = 5 (stock = 4 previously missed by <= 3 hardcode!)
+  const low4 = resolveProductStockStatus({ stock: 4, lowStockAlert: 5 });
+  assert.equal(low4.isOut, false);
+  assert.equal(low4.isLow, true);
+  assert.equal(low4.availableStock, 4);
+  assert.equal(low4.cardBadgeText, 'متبقي 4 فقط');
+
+  // Low stock count = 2 and 1 phrasing
+  const low2 = resolveProductStockStatus({ stock: 2, lowStockAlert: 5 });
+  assert.equal(low2.cardBadgeText, 'متبقي 2 فقط');
+  assert.ok(low2.detailBadgeText?.includes('2'));
+  const low1 = resolveProductStockStatus({ stock: 1, lowStockAlert: 5 });
+  assert.equal(low1.cardBadgeText, 'متبقي 1 فقط!');
+
+  // Healthy stock above lowStockAlert
+  const ok = resolveProductStockStatus({ stock: 8, lowStockAlert: 5 });
+  assert.equal(ok.isOut, false);
+  assert.equal(ok.isLow, false);
+  assert.equal(ok.cardBadgeText, null);
+
+  // Variants aggregate vs selected variant override
+  const prodWithVariants = {
+    stock: 20,
+    lowStockAlert: 5,
+    variants: [{ stock: 0 }, { stock: 3 }],
+  };
+  const agg = resolveProductStockStatus(prodWithVariants);
+  assert.equal(agg.availableStock, 3);
+  assert.equal(agg.isLow, true);
+
+  const selectedZeroVariant = resolveProductStockStatus(prodWithVariants, { stock: 0 });
+  assert.equal(selectedZeroVariant.isOut, true);
+  assert.equal(selectedZeroVariant.cardBadgeText, 'نفذت الكمية');
+
+  // Unlimited service item (stock = 9999, lowStockAlert = 0) shows no scarcity warning
+  const serviceItem = resolveProductStockStatus({ stock: 9999, lowStockAlert: 0, tags: ['service:consultation'] }, null, true);
+  assert.equal(serviceItem.isUnlimited, true);
+  assert.equal(serviceItem.isOut, false);
+  assert.equal(serviceItem.isLow, false);
 });

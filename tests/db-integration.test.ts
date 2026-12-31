@@ -359,6 +359,20 @@ test('DB integration: concurrent idempotency prevents duplicate orders, prevents
     assert.equal(privOrderRes.order.discount, 10); // 20% of 50 SAR
     assert.equal(privOrderRes.order.total, 40);
 
+    // 2d. Out-of-stock guard: once stock hits 0 on a physical product, subsequent orders are rejected (409)
+    const outOfStockRes = await createAuthoritativeOrder({
+      storeId: store.id,
+      idempotencyKey: `idk_${uniquePrefix}_out_of_stock`,
+      customerName: 'Late Shopper',
+      customerPhone: '770000006',
+      deliveryType: 'pickup',
+      currency: 'SAR',
+      items: [{ productId: limitedProduct.id, quantity: 1 }],
+      skipDigitalOwnershipDedupe: true,
+    });
+    assert.equal(outOfStockRes.success, false);
+    assert.equal(outOfStockRes.statusCode, 409);
+
     // 3. Distributed PostgreSQL rate limit verification
     const rl1 = await consumeRateLimit({ scope: rlScope, identifier: rlId, maxRequests: 2, windowMs: 30_000 });
     const rl2 = await consumeRateLimit({ scope: rlScope, identifier: rlId, maxRequests: 2, windowMs: 30_000 });
