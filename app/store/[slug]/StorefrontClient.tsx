@@ -1742,7 +1742,7 @@ export default function CustomerStorefrontPage({
 
   return (
     <div 
-      className="min-h-screen flex flex-col w-full overflow-x-clip transition-colors duration-300"
+      className="min-h-[100svh] flex flex-col w-full overflow-x-clip transition-colors duration-300"
       style={{
         fontFamily,
         backgroundColor: palette.background,
@@ -1985,7 +1985,7 @@ export default function CustomerStorefrontPage({
       </header>
 
       {/* 3. DYNAMIC HOMEPAGE SECTIONS - ARCHITECTURALLY DIFFERENT PER THEME */}
-      <div className="space-y-4 sm:space-y-8">
+      <div className="space-y-4 sm:space-y-8 flex-1">
         {(() => {
           const visibleSections = (theme.sections || []).filter(
             (s) => s.isVisible && s.type !== 'announcement_bar'
@@ -2691,7 +2691,7 @@ export default function CustomerStorefrontPage({
                     </div>
                   ) : filteredProducts.length === 0 ? (
                     <div
-                      className="p-12 text-center rounded-3xl border space-y-3"
+                      className="p-7 sm:p-9 text-center rounded-3xl border space-y-2.5"
                       style={{ backgroundColor: palette.surface, borderColor: palette.border, color: palette.textMain }}
                     >
                       {isServiceStore ? <Briefcase className="w-10 h-10 opacity-40 mx-auto" /> : <ShoppingBag className="w-10 h-10 opacity-40 mx-auto" />}
@@ -3367,7 +3367,7 @@ export default function CustomerStorefrontPage({
 
                   {reviewCount === 0 ? (
                     <div
-                      className="text-center py-10 rounded-2xl border border-dashed transition-colors"
+                      className="text-center py-7 sm:py-8 rounded-2xl border border-dashed transition-colors"
                       style={{
                         backgroundColor: palette.surface,
                         borderColor: palette.border,
@@ -4256,7 +4256,7 @@ export default function CustomerStorefrontPage({
       {/* Store Footer */}
       <div
         id="contact-section"
-        className="border-t mt-16 pt-12 pb-8 px-4 sm:px-6 md:px-8 relative z-0 scroll-mt-24 transition-colors"
+        className="border-t mt-8 sm:mt-10 pt-8 sm:pt-10 pb-6 px-4 sm:px-6 md:px-8 relative z-0 scroll-mt-24 transition-colors"
         style={{
           backgroundColor: palette.surface,
           borderColor: palette.border,

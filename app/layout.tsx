@@ -117,7 +117,7 @@ export default async function RootLayout({
           }}
         />
       </head>
-      <body className="bg-slate-50 text-slate-900 dark:bg-slateDark-950 dark:text-slate-100 min-h-screen flex flex-col font-sans selection:bg-brand-500 selection:text-white transition-colors duration-300">
+      <body className="bg-slate-50 text-slate-900 dark:bg-slateDark-950 dark:text-slate-100 min-h-[100svh] flex flex-col font-sans selection:bg-brand-500 selection:text-white transition-colors duration-300">
         <ThemeProvider>
           {children}
           <VisibleScrollIndicator />

@@ -40,7 +40,6 @@
 html {
   direction: rtl;
   font-family: var(--font-tajawal);
-  scroll-behavior: smooth;
   background-color: var(--canvas);
   color: var(--text-main);
   text-size-adjust: 100%;
@@ -50,11 +49,17 @@ html {
   scrollbar-color: var(--seen-scrollbar-thumb, #0d9488) var(--seen-scrollbar-track, rgba(15, 43, 72, 0.08));
 }
 
+@media (hover: hover) and (pointer: fine) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
 body {
   min-height: 100vh;
+  min-height: 100svh;
   display: flex;
   flex-direction: column;
-  overflow-x: clip;
   width: 100%;
 }
 
