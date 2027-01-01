@@ -34,6 +34,9 @@ export default function MerchantProductsPage() {
   const { orders = [] } = useStoreOrders(store?.id);
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const highlightParam = searchParams.get('highlight');
+  const [highlightedProductId, setHighlightedProductId] = useState<string | null>(null);
+  const handledHighlightRef = useRef<string | null>(null);
 
   const isServiceStore = (() => {
     if (!store) return false;
@@ -309,6 +312,39 @@ export default function MerchantProductsPage() {
       handleOpenNewModal();
     }
   }, [searchParams]);
+
+  useEffect(() => {
+    if (!highlightParam) {
+      handledHighlightRef.current = null;
+      return;
+    }
+    if (isLoading || products.length === 0) return;
+    if (handledHighlightRef.current === highlightParam) return;
+
+    const target = products.find((p) => p.id === highlightParam);
+    if (!target) return;
+
+    handledHighlightRef.current = highlightParam;
+    setSearchTerm('');
+    setCategoryFilter('all');
+    setHighlightedProductId(target.id);
+
+    const scrollTimer = window.setTimeout(() => {
+      const rowEl = document.getElementById(`product-row-${target.id}`);
+      if (rowEl) {
+        rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 120);
+
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedProductId((curr) => (curr === target.id ? null : curr));
+    }, 6500);
+
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [highlightParam, isLoading, products]);
 
   const refreshProducts = async () => {
     mutate();
@@ -733,7 +769,15 @@ export default function MerchantProductsPage() {
                 const priceInYER = convertCurrency(prod.price, prod.baseCurrency as CurrencyCode, 'YER_ADEN', store?.customRates);
 
                 return (
-                  <tr key={prod.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
+                  <tr
+                    key={prod.id}
+                    id={`product-row-${prod.id}`}
+                    className={`transition-all duration-500 ${
+                      highlightedProductId === prod.id
+                        ? 'bg-amber-50/90 dark:bg-amber-950/35 ring-2 ring-inset ring-amber-500 dark:ring-amber-400'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/30'
+                    }`}
+                  >
                     
                     {/* Image & Title */}
                     <td className="py-3.5 px-4">

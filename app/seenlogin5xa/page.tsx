@@ -98,7 +98,14 @@ export default function MerchantLoginPage() {
       setSuccessMessage('تم التحقق بنجاح! جاري توجيهك لمتجرك...');
       try {
         localStorage.setItem('seen_production_session_v4', JSON.stringify({
-          user: { id: otpVerification.userId, email, role: otpVerification.role || 'STORE_OWNER', storeId: otpVerification.storeId, name: 'Merchant' },
+          user: {
+            id: otpVerification.userId,
+            email,
+            role: otpVerification.role || 'STORE_OWNER',
+            storeId: otpVerification.storeId,
+            permissions: otpVerification.permissions || [],
+            name: otpVerification.name || 'Merchant',
+          },
           token: 'session-active',
           expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
         }));

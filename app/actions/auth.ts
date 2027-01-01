@@ -18,6 +18,8 @@ import {
   purgeOrphanedUsers,
 } from '@/lib/account-cleanup';
 import { enforceServerRateLimit } from '@/lib/rate-limit';
+import { StaffPermission } from '@/lib/types';
+import { parseStaffPermissions } from '@/lib/store-permissions';
 
 const REG_OTP_COOKIE = 'seen_reg_otp';
 
@@ -78,7 +80,18 @@ export async function checkAuthStatusAction() {
     const auth = await requireAuth();
     const user = await prisma.user.findUnique({
       where: { id: auth.userId },
-      select: { id: true, name: true, email: true, phone: true, role: true, status: true, avatarUrl: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: true,
+        staffTitle: true,
+        staffStoreId: true,
+        staffPermissions: true,
+        status: true,
+        avatarUrl: true,
+      },
     });
     if (!user || user.status === 'suspended') {
       await clearAuthCookieAction();
@@ -92,9 +105,12 @@ export async function checkAuthStatusAction() {
         email: user.email,
         phone: user.phone || '',
         role: user.role,
+        staffTitle: user.staffTitle || undefined,
+        staffStoreId: user.staffStoreId || undefined,
+        permissions: user.role === 'STORE_STAFF' ? parseStaffPermissions(user.staffPermissions) : [],
         status: user.status,
         avatarUrl: user.avatarUrl || undefined,
-        storeId: auth.storeId,
+        storeId: auth.storeId || user.staffStoreId || undefined,
       },
     };
   } catch {
@@ -130,7 +146,10 @@ export async function requireAuth() {
   };
 }
 
-export async function requireStoreOwner(targetStoreId: string) {
+export async function requireStoreOwner(
+  targetStoreId: string,
+  requiredPermission?: StaffPermission | 'OWNER_ONLY'
+) {
   const { userId, role } = await requireAuth();
 
   if (role === 'SUPER_ADMIN') return true;
@@ -140,11 +159,35 @@ export async function requireStoreOwner(targetStoreId: string) {
     select: { id: true, ownerId: true },
   });
 
-  if (!store || store.ownerId !== userId) {
+  if (!store) {
     throw new Error('Forbidden: You do not have access to this store.');
   }
 
-  return true;
+  if (store.ownerId === userId) {
+    return true;
+  }
+
+  if (role === 'STORE_STAFF') {
+    if (requiredPermission === 'OWNER_ONLY') {
+      throw new Error('Forbidden: هذه العملية مخصصة لمالك المتجر فقط.');
+    }
+    const staffUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { staffStoreId: true, staffPermissions: true, status: true },
+    });
+    if (!staffUser || staffUser.status === 'suspended' || staffUser.staffStoreId !== store.id) {
+      throw new Error('Forbidden: You do not have access to this store.');
+    }
+    if (requiredPermission) {
+      const perms = parseStaffPermissions(staffUser.staffPermissions);
+      if (!perms.includes(requiredPermission)) {
+        throw new Error('Forbidden: لا تملك صلاحية تنفيذ هذا الإجراء، يرجى مراجعة مالك المتجر.');
+      }
+    }
+    return true;
+  }
+
+  throw new Error('Forbidden: You do not have access to this store.');
 }
 
 export async function requireSuperAdmin() {
@@ -204,13 +247,21 @@ export async function loginMerchantAction(phoneOrEmail: string, password: string
       return { success: false, error: 'هذا الحساب غير مصرح له بالدخول كتاجر.' };
     }
 
-    const stores = user.stores.map((s) => ({
+    let stores = user.stores.map((s) => ({
       id: s.id,
       slug: s.slug,
       name: s.name,
       logo: s.logo,
       category: s.category,
     }));
+
+    if (user.role === 'STORE_STAFF' && user.staffStoreId && stores.length === 0) {
+      const assignedStore = await prisma.store.findUnique({
+        where: { id: user.staffStoreId },
+        select: { id: true, slug: true, name: true, logo: true, category: true },
+      });
+      if (assignedStore) stores = [assignedStore];
+    }
 
     const storeId = stores[0]?.id;
     const slug = stores[0]?.slug;
@@ -238,7 +289,19 @@ export async function loginMerchantAction(phoneOrEmail: string, password: string
 
 export async function getUserStoresAction() {
   try {
-    const { userId } = await requireAuth();
+    const { userId, role } = await requireAuth();
+    if (role === 'STORE_STAFF') {
+      const staffUser = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { staffStoreId: true },
+      });
+      if (!staffUser?.staffStoreId) return { success: true, stores: [] };
+      const assignedStore = await prisma.store.findUnique({
+        where: { id: staffUser.staffStoreId },
+        select: { id: true, slug: true, name: true, logo: true, category: true },
+      });
+      return { success: true, stores: assignedStore ? [assignedStore] : [] };
+    }
     const stores = await prisma.store.findMany({
       where: { ownerId: userId },
       orderBy: { createdAt: 'desc' },
@@ -874,13 +937,22 @@ export async function verifyMerchantOtpAction(email: string, code: string) {
       data: { otpCode: null, otpExpiry: null, lastLoginAt: new Date() },
     });
 
-    const primaryStore = user.stores[0];
+    let primaryStore = user.stores[0];
+    if (!primaryStore && user.role === 'STORE_STAFF' && user.staffStoreId) {
+      const staffStore = await prisma.store.findUnique({
+        where: { id: user.staffStoreId },
+      });
+      if (staffStore) primaryStore = staffStore;
+    }
+
     await issueMerchantSessionCookies(user.id, user.role, primaryStore?.id);
 
     return {
       success: true,
       userId: user.id,
+      name: user.name,
       role: user.role,
+      permissions: user.role === 'STORE_STAFF' ? parseStaffPermissions(user.staffPermissions) : [],
       storeId: primaryStore?.id,
       slug: primaryStore?.slug,
     };

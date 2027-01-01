@@ -2,7 +2,9 @@
 
 import { prisma } from '@/lib/prisma';
 import { CurrencyCode, OrderItem } from '@/lib/types';
-import { requireStoreOwner } from '@/app/actions/auth';
+import { requireStoreOwner, requireAuth } from '@/app/actions/auth';
+import { getPlansAction } from '@/app/actions/store';
+import { isStoreFeatureAllowed, parseStaffPermissions } from '@/lib/store-permissions';
 import { dispatchEmailJob } from '@/lib/async-queue';
 import { convertCurrency } from '@/lib/currency-engine';
 import { extractDigitalMetaFromTags } from '@/lib/digital-assets';
@@ -468,9 +470,41 @@ export async function getCustomerOrdersAction(storeId: string, identifier: strin
     return [];
   }
 }
+async function ensureAbandonedCartFeatureAndAccess(
+  storeId: string,
+  actionKind: 'read' | 'delete'
+) {
+  const { userId, role } = await requireAuth();
+  if (actionKind === 'delete') {
+    await requireStoreOwner(storeId, 'delete_abandoned_carts');
+  } else {
+    await requireStoreOwner(storeId);
+    if (role === 'STORE_STAFF') {
+      const staffUser = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { staffPermissions: true },
+      });
+      const perms = parseStaffPermissions(staffUser?.staffPermissions);
+      if (!perms.includes('manage_marketing') && !perms.includes('delete_abandoned_carts')) {
+        throw new Error('Forbidden: غير مصرح لك بالوصول إلى السلات المتروكة.');
+      }
+    }
+  }
+
+  if (role !== 'SUPER_ADMIN') {
+    const [store, plans] = await Promise.all([
+      prisma.store.findUnique({ where: { id: storeId } }),
+      getPlansAction(),
+    ]);
+    if (!store || !isStoreFeatureAllowed(store as any, plans, 'abandoned_carts')) {
+      throw new Error('Forbidden: ميزة استعادة السلات المتروكة غير مفعلة لهذا المتجر من إدارة سِين.');
+    }
+  }
+}
+
 export async function getAbandonedCartsAction(storeId: string) {
   try {
-    await requireStoreOwner(storeId);
+    await ensureAbandonedCartFeatureAndAccess(storeId, 'read');
     const carts = await prisma.abandonedCart.findMany({
       where: { storeId },
       orderBy: { abandonedAt: 'desc' }
@@ -488,7 +522,7 @@ export async function markAbandonedCartRecoveredAction(cartId: string) {
   try {
     const existing = await prisma.abandonedCart.findUnique({ where: { id: cartId }, select: { storeId: true } });
     if (!existing) return { success: false, error: 'Cart not found' };
-    await requireStoreOwner(existing.storeId);
+    await ensureAbandonedCartFeatureAndAccess(existing.storeId, 'read');
     const updated = await prisma.abandonedCart.update({
       where: { id: cartId },
       data: { recoverySentAt: new Date(), recovered: true }
@@ -497,6 +531,27 @@ export async function markAbandonedCartRecoveredAction(cartId: string) {
   } catch (error) {
     console.error('Error marking cart recovered:', error);
     return { success: false, error: toSafeClientError(error, 'تعذر تحديث حالة السلة.') };
+  }
+}
+
+export async function deleteAbandonedCartAction(cartId: string) {
+  try {
+    const existing = await prisma.abandonedCart.findUnique({
+      where: { id: cartId },
+      select: { id: true, storeId: true },
+    });
+    if (!existing) return { success: false, error: 'السلة غير موجودة' };
+
+    await ensureAbandonedCartFeatureAndAccess(existing.storeId, 'delete');
+
+    await prisma.abandonedCart.delete({ where: { id: existing.id } });
+    return { success: true };
+  } catch (error) {
+    console.error('Error deleting abandoned cart:', error);
+    return {
+      success: false,
+      error: toSafeClientError(error, 'تعذر حذف السلة — تأكد من امتلاكك صلاحية حذف السلات المتروكة.'),
+    };
   }
 }
 

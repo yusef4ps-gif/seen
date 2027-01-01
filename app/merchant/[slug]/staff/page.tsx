@@ -8,7 +8,15 @@ import {
 import { authEngine } from '@/lib/auth-engine';
 import { User, Store, StaffPermission } from '@/lib/types';
 import { getStoreBySlugAction } from '@/app/actions/store';
+import {
+  getStoreStaffAction,
+  createStoreStaffAction,
+  updateStoreStaffAction,
+  toggleStoreStaffStatusAction,
+  deleteStoreStaffAction,
+} from '@/app/actions/staff';
 import { logActivityAction } from '@/app/actions/activity';
+import toast from 'react-hot-toast';
 
 const AVAILABLE_PERMISSIONS: { id: StaffPermission, label: string }[] = [
   { id: 'manage_products', label: 'المنتجات والتصنيفات' },
@@ -16,6 +24,7 @@ const AVAILABLE_PERMISSIONS: { id: StaffPermission, label: string }[] = [
   { id: 'manage_orders', label: 'إدارة وتدقيق الطلبات' },
   { id: 'manage_customers', label: 'قاعدة بيانات العملاء' },
   { id: 'manage_marketing', label: 'السلات والعروض' },
+  { id: 'delete_abandoned_carts', label: 'حذف السلات المتروكة' },
   { id: 'view_analytics', label: 'التقارير والمبيعات' },
   { id: 'manage_settings', label: 'إعدادات المتجر والمحافظ' },
   { id: 'manage_theme', label: 'تخصيص القوالب والهوية' }
@@ -27,11 +36,15 @@ export default function MerchantStaffPage() {
 
   const [store, setStore] = useState<Store | null>(null);
   const [staffMembers, setStaffMembers] = useState<User[]>([]);
+  const [isLoadingStaff, setIsLoadingStaff] = useState(true);
+  const [accessDenied, setAccessDenied] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   
   // Add Employee State
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [newEmployee, setNewEmployee] = useState({
     name: '',
+    email: '',
     phone: '',
     staffTitle: 'مدير',
     password: '',
@@ -44,109 +57,137 @@ export default function MerchantStaffPage() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<User | null>(null);
 
-  const refreshStaff = (storeId: string) => {
-    const team = authEngine.getUsers(storeId);
-    setStaffMembers(team.filter((u) => u.role === 'STORE_STAFF' || u.role === 'STORE_OWNER'));
+  const refreshStaff = async (storeId: string) => {
+    const res = await getStoreStaffAction(storeId);
+    if (res.success) {
+      setStaffMembers(res.members as any);
+      setAccessDenied(false);
+    } else {
+      setAccessDenied(true);
+      setStaffMembers([]);
+    }
+    setIsLoadingStaff(false);
   };
 
-  const handleAddEmployee = (e: React.FormEvent) => {
+  const handleAddEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newEmployee.name || !newEmployee.phone || !newEmployee.password || !store) return;
-    
-    authEngine.createUserByAdmin({
+    if (!newEmployee.name || !newEmployee.phone || !newEmployee.password || !store || isSaving) return;
+
+    setIsSaving(true);
+    const res = await createStoreStaffAction(store.id, {
       name: newEmployee.name,
-      email: `${newEmployee.phone}@seen.store`,
+      email: newEmployee.email,
       phone: newEmployee.phone,
       password: newEmployee.password,
-      role: 'STORE_STAFF',
       staffTitle: newEmployee.staffTitle,
-      salary: Number(newEmployee.salary) || undefined,
+      salary: newEmployee.salary ? Number(newEmployee.salary) : undefined,
       startDate: newEmployee.startDate || undefined,
-      storeId: store.id,
-      storeSlug: store.slug,
-      storeName: store.name,
-      permissions: newEmployee.permissions
+      permissions: newEmployee.permissions,
     });
-    
+    setIsSaving(false);
+
+    if (!res.success) {
+      toast.error(res.error || 'تعذر إضافة الموظف');
+      return;
+    }
+
     logActivityAction({
       storeId: store.id,
       action: 'إضافة',
       details: `تمت إضافة الموظف الجديد: ${newEmployee.name}`,
-      userName: authEngine.getCurrentUser()?.name || 'مجهول',
+      userName: authEngine.getCurrentUser()?.name || 'مالك المتجر',
       entity: 'موظف',
       device: window.navigator.userAgent
     });
 
-    refreshStaff(store.id);
+    toast.success(`تمت إضافة الموظف "${newEmployee.name}" بنجاح ✓`);
+    await refreshStaff(store.id);
     setIsAddModalOpen(false);
     setNewEmployee({
-      name: '', phone: '', staffTitle: 'مدير', password: '', salary: '', 
+      name: '', email: '', phone: '', staffTitle: 'مدير', password: '', salary: '', 
       startDate: new Date().toISOString().split('T')[0], permissions: []
     });
   };
 
-  const handleEditEmployee = (e: React.FormEvent) => {
+  const handleEditEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingEmployee || !store) return;
-    
-    authEngine.updateUser(editingEmployee.id, {
+    if (!editingEmployee || !store || isSaving) return;
+
+    setIsSaving(true);
+    const res = await updateStoreStaffAction(store.id, editingEmployee.id, {
       name: editingEmployee.name,
+      email: editingEmployee.email,
       phone: editingEmployee.phone,
-      password: editingEmployee.password,
+      password: editingEmployee.password || undefined,
       staffTitle: editingEmployee.staffTitle,
-      salary: editingEmployee.salary,
-      startDate: editingEmployee.startDate,
-      permissions: editingEmployee.permissions
+      salary: editingEmployee.salary ?? null,
+      startDate: editingEmployee.startDate || null,
+      permissions: editingEmployee.permissions || [],
     });
-    
+    setIsSaving(false);
+
+    if (!res.success) {
+      toast.error(res.error || 'تعذر تحديث بيانات الموظف');
+      return;
+    }
+
     logActivityAction({
       storeId: store.id,
       action: 'تعديل',
       details: `تم تعديل بيانات الموظف: ${editingEmployee.name}`,
-      userName: authEngine.getCurrentUser()?.name || 'مجهول',
+      userName: authEngine.getCurrentUser()?.name || 'مالك المتجر',
       entity: 'موظف',
       device: window.navigator.userAgent
     });
 
-    refreshStaff(store.id);
+    toast.success(`تم تحديث صلاحيات وبيانات "${editingEmployee.name}" ✓`);
+    await refreshStaff(store.id);
     setIsEditModalOpen(false);
     setEditingEmployee(null);
   };
 
-  const handleToggleStatus = (userId: string) => {
+  const handleToggleStatus = async (userId: string) => {
     if (!store) return;
-    if (confirm('هل أنت متأكد من تغيير حالة حساب هذا الموظف؟')) {
-      authEngine.toggleUserStatus(userId);
-      const user = authEngine.getUsers(store.id).find(u => u.id === userId);
-      logActivityAction({
-        storeId: store.id,
-        action: 'تعديل',
-        details: `تم تغيير حالة حساب الموظف: ${user?.name || ''}`,
-        userName: authEngine.getCurrentUser()?.name || 'مجهول',
-        entity: 'موظف',
-        device: window.navigator.userAgent
-      });
-      refreshStaff(store.id);
+    if (!confirm('هل أنت متأكد من تغيير حالة حساب هذا الموظف؟')) return;
+    const res = await toggleStoreStaffStatusAction(store.id, userId);
+    if (!res.success) {
+      toast.error(res.error || 'تعذر تحديث الحالة');
+      return;
     }
+    const user = staffMembers.find(u => u.id === userId);
+    logActivityAction({
+      storeId: store.id,
+      action: 'تعديل',
+      details: `تم تغيير حالة حساب الموظف: ${user?.name || ''}`,
+      userName: authEngine.getCurrentUser()?.name || 'مالك المتجر',
+      entity: 'موظف',
+      device: window.navigator.userAgent
+    });
+    toast.success('تم تحديث حالة الموظف ✓');
+    await refreshStaff(store.id);
   };
 
-  const handleDeleteEmployee = (userId: string) => {
+  const handleDeleteEmployee = async (userId: string) => {
     if (!store) return;
-    if (confirm('هل أنت متأكد من حذف حساب الموظف نهائياً؟ هذا الإجراء لا يمكن التراجع عنه.')) {
-      const user = authEngine.getUsers(store.id).find(u => u.id === userId);
-      authEngine.deleteUser(userId);
-      logActivityAction({
-        storeId: store.id,
-        action: 'حذف',
-        details: `تم حذف حساب الموظف: ${user?.name || ''}`,
-        userName: authEngine.getCurrentUser()?.name || 'مجهول',
-        entity: 'موظف',
-        device: window.navigator.userAgent
-      });
-      refreshStaff(store.id);
-      setIsEditModalOpen(false);
-      setEditingEmployee(null);
+    if (!confirm('هل أنت متأكد من حذف حساب الموظف نهائياً؟ هذا الإجراء لا يمكن التراجع عنه.')) return;
+    const user = staffMembers.find(u => u.id === userId);
+    const res = await deleteStoreStaffAction(store.id, userId);
+    if (!res.success) {
+      toast.error(res.error || 'تعذر حذف الموظف');
+      return;
     }
+    logActivityAction({
+      storeId: store.id,
+      action: 'حذف',
+      details: `تم حذف حساب الموظف: ${user?.name || ''}`,
+      userName: authEngine.getCurrentUser()?.name || 'مالك المتجر',
+      entity: 'موظف',
+      device: window.navigator.userAgent
+    });
+    toast.success('تم حذف الموظف بنجاح');
+    await refreshStaff(store.id);
+    setIsEditModalOpen(false);
+    setEditingEmployee(null);
   };
 
   const togglePermission = (perm: StaffPermission, isEditing: boolean) => {
@@ -167,14 +208,28 @@ export default function MerchantStaffPage() {
         const s = await getStoreBySlugAction(slug);
         if (s) {
           setStore(s as any);
-          refreshStaff(s.id);
+          await refreshStaff(s.id);
         }
       }
     }
     init();
   }, [slug]);
 
-  if (!store) return null;
+  if (!store || isLoadingStaff) return null;
+
+  if (accessDenied) {
+    return (
+      <div className="py-16 text-center space-y-3 bg-white dark:bg-slateDark-900 rounded-3xl border border-slate-200 dark:border-slate-800">
+        <Lock className="w-10 h-10 text-amber-500 mx-auto" />
+        <h2 className="text-base font-black text-slate-900 dark:text-white">
+          إدارة فريق العمل والصلاحيات مخصصة لمالك المتجر فقط
+        </h2>
+        <p className="text-xs text-slate-500">
+          لا يملك حساب الموظف صلاحية إضافة أو تعديل أعضاء الفريق.
+        </p>
+      </div>
+    );
+  }
 
   const getPermissionLabel = (perm: StaffPermission) => {
     const p = AVAILABLE_PERMISSIONS.find(x => x.id === perm);
@@ -271,7 +326,7 @@ export default function MerchantStaffPage() {
                 {!isOwner && (
                   <div className="flex gap-1">
                     <button 
-                      onClick={() => { setEditingEmployee(member); setIsEditModalOpen(true); }}
+                      onClick={() => { setEditingEmployee({ ...member, password: '' }); setIsEditModalOpen(true); }}
                       className="flex-1 py-1.5 px-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors flex items-center justify-center gap-1"
                     >
                       <Edit className="w-3 h-3" /> تعديل
@@ -371,29 +426,44 @@ export default function MerchantStaffPage() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">كلمة المرور</label>
+                    <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">البريد الإلكتروني (لدخول الموظف)</label>
+                    <input 
+                      type="email" 
+                      required 
+                      value={isEditModalOpen ? editingEmployee?.email || '' : newEmployee.email}
+                      onChange={(e) => isEditModalOpen ? setEditingEmployee({...editingEmployee!, email: e.target.value}) : setNewEmployee({...newEmployee, email: e.target.value})}
+                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500 text-left font-mono" 
+                      placeholder="staff@example.com"
+                      dir="ltr"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                      {isEditModalOpen ? 'كلمة مرور جديدة (اختياري)' : 'كلمة المرور'}
+                    </label>
                     <input 
                       type="text" 
-                      required 
+                      required={!isEditModalOpen}
                       value={isEditModalOpen ? editingEmployee?.password || '' : newEmployee.password}
                       onChange={(e) => isEditModalOpen ? setEditingEmployee({...editingEmployee!, password: e.target.value}) : setNewEmployee({...newEmployee, password: e.target.value})}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 text-left font-mono" 
-                      placeholder="مثال: 123456"
+                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500 text-left font-mono" 
+                      placeholder={isEditModalOpen ? 'اتركه فارغاً للإبقاء على الحالية' : 'مثال: 123456'}
                     />
                   </div>
-                  <div>
-                    <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">المسمى الوظيفي</label>
-                    <input 
-                      type="text" 
-                      required 
-                      value={isEditModalOpen ? editingEmployee?.staffTitle || '' : newEmployee.staffTitle}
-                      onChange={(e) => isEditModalOpen ? setEditingEmployee({...editingEmployee!, staffTitle: e.target.value}) : setNewEmployee({...newEmployee, staffTitle: e.target.value})}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500" 
-                      placeholder="مثال: مسؤول مبيعات"
-                    />
-                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5">المسمى الوظيفي</label>
+                  <input 
+                    type="text" 
+                    required 
+                    value={isEditModalOpen ? editingEmployee?.staffTitle || '' : newEmployee.staffTitle}
+                    onChange={(e) => isEditModalOpen ? setEditingEmployee({...editingEmployee!, staffTitle: e.target.value}) : setNewEmployee({...newEmployee, staffTitle: e.target.value})}
+                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500" 
+                    placeholder="مثال: مسؤول مبيعات"
+                  />
                 </div>
 
                 <div className="grid grid-cols-2 gap-4">

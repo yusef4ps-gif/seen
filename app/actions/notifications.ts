@@ -34,19 +34,24 @@ export async function getStoreNotificationsAction(storeId: string) {
         }
       }),
 
-      // 2. Low Stock Products
+      // 2. Low Stock & Out-of-Stock Products (respecting custom lowStockAlert thresholds)
       prisma.product.findMany({
         where: {
           storeId,
           stock: {
-            lte: 5
+            lte: 50
           }
         },
-        select: {
-          name: true,
-          stock: true
+        orderBy: {
+          stock: 'asc'
         },
-        take: 5
+        select: {
+          id: true,
+          name: true,
+          stock: true,
+          lowStockAlert: true
+        },
+        take: 30
       }),
 
       // 3. Store Details for Trial Calculation
@@ -99,6 +104,13 @@ export async function getStoreNotificationsAction(storeId: string) {
       })
     ]);
 
+    const filteredLowStock = lowStockProducts
+      .filter((p) => {
+        const threshold = p.lowStockAlert && p.lowStockAlert > 0 ? p.lowStockAlert : 5;
+        return p.stock <= threshold;
+      })
+      .slice(0, 12);
+
     const abandonedCount = abandonedCarts.length;
     let abandonedTotal = 0;
     for (let i = 0; i < abandonedCarts.length; i++) {
@@ -110,7 +122,7 @@ export async function getStoreNotificationsAction(storeId: string) {
         count: abandonedCount,
         total: abandonedTotal
       },
-      lowStock: lowStockProducts,
+      lowStock: filteredLowStock,
       storeDetails: store,
       newOrdersCount,
       recentNewOrders,

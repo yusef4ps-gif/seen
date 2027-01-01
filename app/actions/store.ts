@@ -724,6 +724,7 @@ export async function updateStorePermissionsAction(
     marketingPixels?: boolean | null;
     legalPages?: boolean | null;
     aiAdvisor?: boolean | null;
+    abandonedCarts?: boolean | null;
   }
 ) {
   try {
@@ -741,7 +742,12 @@ export async function updateStorePermissionsAction(
       ...(parseJsonObject(currentTheme.permissions) || {}),
     };
 
-    const keys: (keyof StoreFeaturePermissions)[] = ['marketingPixels', 'legalPages', 'aiAdvisor'];
+    const keys: (keyof StoreFeaturePermissions)[] = [
+      'marketingPixels',
+      'legalPages',
+      'aiAdvisor',
+      'abandonedCarts',
+    ];
     for (const key of keys) {
       const val = permissions[key];
       if (typeof val === 'boolean') {

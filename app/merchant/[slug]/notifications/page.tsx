@@ -14,6 +14,19 @@ import { getStoreNotificationsAction } from '@/app/actions/notifications';
 import { useMerchantStore } from '@/components/MerchantStoreContext';
 import { storeEngine } from '@/lib/store-engine';
 import { formatCurrency } from '@/lib/currency-engine';
+import {
+  NOTIFS_UPDATED_EVENT,
+  getReadNotifsStorageKey,
+  getHiddenNotifsStorageKey,
+  readReadNotifIds,
+  readHiddenNotifIds,
+  persistStoredIdSet,
+  dispatchNotifsUpdated,
+  buildBroadcastNotificationId,
+  buildOrderNotificationId,
+  buildAbandonedCartNotificationId,
+  buildLowStockNotificationInfo,
+} from '@/lib/notification-helpers';
 
 function formatRelativeTime(dateInput: string | Date | number): string {
   try {
@@ -47,16 +60,33 @@ export default function MerchantNotificationsPage() {
   // Filter Tab: 'all' | 'unread' | 'broadcasts' | 'orders' | 'system'
   const [activeTab, setActiveTab] = useState<'all' | 'unread' | 'broadcasts' | 'orders' | 'system'>('all');
 
-  // Load read & hidden IDs from localStorage
+  // Load read & hidden IDs from localStorage + sync live with bell dropdown
   useEffect(() => {
     if (!slug) return;
-    try {
-      const storedRead = localStorage.getItem(`seen_read_notifs_${slug}`);
-      if (storedRead) setReadNotifIds(new Set(JSON.parse(storedRead)));
-      
-      const storedHidden = localStorage.getItem(`seen_hidden_notifs_${slug}`);
-      if (storedHidden) setHiddenNotifIds(new Set(JSON.parse(storedHidden)));
-    } catch {}
+    const syncStoredNotifs = () => {
+      setReadNotifIds(readReadNotifIds(slug));
+      setHiddenNotifIds(readHiddenNotifIds(slug));
+    };
+    syncStoredNotifs();
+
+    const handleCustomSync = (e: Event) => {
+      const detailSlug = (e as CustomEvent<{ slug?: string }>)?.detail?.slug;
+      if (!detailSlug || detailSlug === slug) {
+        syncStoredNotifs();
+      }
+    };
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key === getReadNotifsStorageKey(slug) || e.key === getHiddenNotifsStorageKey(slug)) {
+        syncStoredNotifs();
+      }
+    };
+
+    window.addEventListener(NOTIFS_UPDATED_EVENT, handleCustomSync);
+    window.addEventListener('storage', handleStorageSync);
+    return () => {
+      window.removeEventListener(NOTIFS_UPDATED_EVENT, handleCustomSync);
+      window.removeEventListener('storage', handleStorageSync);
+    };
   }, [slug]);
 
   const buildNotificationList = (data: any, s: any) => {
@@ -66,7 +96,7 @@ export default function MerchantNotificationsPage() {
     const allBroadcasts = data.systemBroadcasts || storeEngine.getBroadcasts() || [];
     allBroadcasts.forEach((bc: any) => {
       list.push({
-        id: `broadcast-${bc.id}`,
+        id: buildBroadcastNotificationId(bc.id),
         rawId: bc.id,
         category: 'broadcasts',
         type: bc.type === 'alert' ? 'danger' : bc.type === 'warning' ? 'warning' : 'system',
@@ -88,7 +118,7 @@ export default function MerchantNotificationsPage() {
         } catch {}
 
         list.push({
-          id: `order-${ord.id}`,
+          id: buildOrderNotificationId(ord.id),
           rawId: ord.id,
           category: 'orders',
           type: 'order',
@@ -104,7 +134,7 @@ export default function MerchantNotificationsPage() {
     // 3. Abandoned Carts
     if (data.abandoned && data.abandoned.count > 0) {
       list.push({
-        id: `abandoned-${data.abandoned.count}`,
+        id: buildAbandonedCartNotificationId(data.abandoned.count, data.abandoned.total),
         category: 'system',
         type: 'warning',
         title: 'تنبيه: سلات شراء متروكة',
@@ -115,18 +145,19 @@ export default function MerchantNotificationsPage() {
       });
     }
 
-    // 4. Low Stock
+    // 4. Low Stock & Out-of-Stock Products
     if (data.lowStock && data.lowStock.length > 0) {
-      data.lowStock.forEach((prod: any, idx: number) => {
+      data.lowStock.forEach((prod: any) => {
+        const info = buildLowStockNotificationInfo(prod, slug);
         list.push({
-          id: `low-stock-${prod.name}-${idx}`,
+          id: info.id,
           category: 'system',
           type: 'danger',
-          title: `تنبيه نفاذ المخزون: ${prod.name}`,
-          message: `تنبيه: مخزون المنتج قارب على الانتهاء، المتبقي ${prod.stock} قطع فقط في المستودع.`,
-          time: 'تنبيه مستمر',
+          title: info.title,
+          message: info.message,
+          time: info.isOut ? 'نفذت الكمية' : 'تنبيه مستمر',
           rawDate: new Date(),
-          link: `/merchant/${slug}/inventory`,
+          link: info.link,
         });
       });
     }
@@ -216,34 +247,44 @@ export default function MerchantNotificationsPage() {
         updated.add(id);
         toast.success('تم تحديد الإشعار كمقروء ✅');
       }
-      try {
-        localStorage.setItem(`seen_read_notifs_${slug}`, JSON.stringify(Array.from(updated)));
-      } catch {}
+      persistStoredIdSet(getReadNotifsStorageKey(slug), updated);
       return updated;
     });
+    dispatchNotifsUpdated(slug);
   };
 
   // Mark All as read
   const handleMarkAllAsRead = () => {
-    const allIds = new Set(notifications.map(n => n.id));
-    setReadNotifIds(allIds);
-    try {
-      localStorage.setItem(`seen_read_notifs_${slug}`, JSON.stringify(Array.from(allIds)));
-    } catch {}
+    setReadNotifIds(prev => {
+      const merged = new Set(prev);
+      notifications.forEach(n => merged.add(n.id));
+      persistStoredIdSet(getReadNotifsStorageKey(slug), merged);
+      return merged;
+    });
+    dispatchNotifsUpdated(slug);
     toast.success('تم تحديد جميع الإشعارات كمقروءة بنجاح! ✅');
   };
 
-  // Hide single notification
-  const handleHideNotification = (id: string) => {
+  // Hide single notification (and sync with top bell dropdown)
+  const handleHideNotification = (id: string, silent = false) => {
     setHiddenNotifIds(prev => {
+      if (prev.has(id)) return prev;
       const updated = new Set(prev);
       updated.add(id);
-      try {
-        localStorage.setItem(`seen_hidden_notifs_${slug}`, JSON.stringify(Array.from(updated)));
-      } catch {}
+      persistStoredIdSet(getHiddenNotifsStorageKey(slug), updated);
       return updated;
     });
-    toast.success('تم حذف الإشعار من القائمة');
+    setReadNotifIds(prev => {
+      if (prev.has(id)) return prev;
+      const updated = new Set(prev);
+      updated.add(id);
+      persistStoredIdSet(getReadNotifsStorageKey(slug), updated);
+      return updated;
+    });
+    dispatchNotifsUpdated(slug);
+    if (!silent) {
+      toast.success('تم حذف الإشعار من القائمة');
+    }
   };
 
   // Filter visible notifications
@@ -498,6 +539,7 @@ export default function MerchantNotificationsPage() {
                   {n.link && (
                     <Link
                       href={n.link}
+                      onClick={() => handleHideNotification(n.id, true)}
                       className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold transition-colors flex items-center gap-1"
                     >
                       <span>الانتقال للعرض</span>

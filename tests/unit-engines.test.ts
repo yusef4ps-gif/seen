@@ -3,7 +3,18 @@ import assert from 'node:assert/strict';
 import { convertCurrency, formatCurrency } from '../lib/currency-engine';
 import { calculateInventoryOverview, resolveProductStockStatus } from '../lib/inventory-engine';
 import { isAiAllowedForStore } from '../lib/ai-access';
-import { isStoreFeatureAllowed, resolveStorePermissionsSummary } from '../lib/store-permissions';
+import {
+  isStoreFeatureAllowed,
+  resolveStorePermissionsSummary,
+  canUserDeleteAbandonedCarts,
+  canStaffAccessNavSection,
+} from '../lib/store-permissions';
+import {
+  buildAbandonedCartNotificationId,
+  buildLowStockNotificationId,
+  buildLowStockNotificationInfo,
+  parseStoredIdSet,
+} from '../lib/notification-helpers';
 import {
   normalizePlatformOfferingMode,
   isServiceCreationAllowed,
@@ -1011,4 +1022,81 @@ test('inventory-engine: resolveProductStockStatus detects out-of-stock, low-stoc
   assert.equal(serviceItem.isUnlimited, true);
   assert.equal(serviceItem.isOut, false);
   assert.equal(serviceItem.isLow, false);
+});
+
+test('store-permissions: abandoned_carts store gating and owner-delegated delete permission for staff', () => {
+  const starterPlanBlockedStore = { planTier: 'starter', themeConfig: '{}' };
+  const starterGrantedStore = {
+    planTier: 'starter',
+    themeConfig: JSON.stringify({ permissions: { abandonedCarts: true } }),
+  };
+  const vipRevokedStore = {
+    planTier: 'vip',
+    themeConfig: JSON.stringify({ permissions: { abandonedCarts: false } }),
+  };
+
+  assert.equal(isStoreFeatureAllowed(starterPlanBlockedStore, [], 'abandoned_carts'), false);
+  assert.equal(isStoreFeatureAllowed(starterGrantedStore, [], 'abandoned_carts'), true);
+  assert.equal(isStoreFeatureAllowed(vipRevokedStore, [], 'abandoned_carts'), false);
+
+  // Store owner can delete ONLY if SEEN allows abandoned_carts on store
+  assert.equal(canUserDeleteAbandonedCarts({ role: 'STORE_OWNER' }, starterPlanBlockedStore, []), false);
+  assert.equal(canUserDeleteAbandonedCarts({ role: 'STORE_OWNER' }, starterGrantedStore, []), true);
+  assert.equal(canUserDeleteAbandonedCarts({ role: 'STORE_OWNER' }, vipRevokedStore, []), false);
+
+  // Store staff can delete ONLY if store allows abandoned_carts AND owner granted delete_abandoned_carts
+  assert.equal(
+    canUserDeleteAbandonedCarts({ role: 'STORE_STAFF', permissions: ['manage_marketing'] }, starterGrantedStore, []),
+    false
+  );
+  assert.equal(
+    canUserDeleteAbandonedCarts({ role: 'STORE_STAFF', permissions: ['delete_abandoned_carts'] }, starterGrantedStore, []),
+    true
+  );
+  assert.equal(
+    canUserDeleteAbandonedCarts({ role: 'STORE_STAFF', permissions: ['delete_abandoned_carts'] }, vipRevokedStore, []),
+    false
+  );
+  assert.equal(
+    canUserDeleteAbandonedCarts({ role: 'SUPER_ADMIN' }, vipRevokedStore, []),
+    true
+  );
+
+  // Staff sidebar access follows delegated permissions and restricts owner-only staff/subscription
+  assert.equal(canStaffAccessNavSection('abandoned_carts', ['delete_abandoned_carts']), true);
+  assert.equal(canStaffAccessNavSection('abandoned_carts', ['manage_orders']), false);
+  assert.equal(canStaffAccessNavSection('staff', ['delete_abandoned_carts', 'manage_settings']), false);
+});
+
+test('notification-helpers: builds stable product-and-stock IDs, out-of-stock wording, and highlight links', () => {
+  // Stable ID uses product.id + stock level instead of fragile array index
+  const idA0 = buildLowStockNotificationId({ id: 'prod_a', name: 'ChatGPT Go', stock: 0 });
+  const idB0 = buildLowStockNotificationId({ id: 'prod_b', name: 'Netflix', stock: 0 });
+  const idA2 = buildLowStockNotificationId({ id: 'prod_a', name: 'ChatGPT Go', stock: 2 });
+  assert.equal(idA0, 'low-stock-prod_a-s0');
+  assert.notEqual(idA0, idB0);
+  assert.notEqual(idA0, idA2);
+
+  // Out-of-stock wording & direct product highlight link
+  const outInfo = buildLowStockNotificationInfo({ id: 'prod_a', name: 'ChatGPT Go', stock: 0 }, 'bin-yaqoob');
+  assert.equal(outInfo.isOut, true);
+  assert.equal(outInfo.title, 'نفذت الكمية: ChatGPT Go');
+  assert.equal(outInfo.link, '/merchant/bin-yaqoob/products?highlight=prod_a');
+
+  // Low-stock wording for positive stock
+  const lowInfo = buildLowStockNotificationInfo({ id: 'prod_c', name: 'Shahid VIP', stock: 3 }, 'bin-yaqoob');
+  assert.equal(lowInfo.isOut, false);
+  assert.equal(lowInfo.title, 'تنبيه انخفاض المخزون: Shahid VIP');
+  assert.ok(lowInfo.message.includes('3 قطع'));
+  assert.equal(lowInfo.link, '/merchant/bin-yaqoob/products?highlight=prod_c');
+
+  // Abandoned cart ID reflects count + rounded total
+  assert.equal(buildAbandonedCartNotificationId(5, 155.4), 'abandoned-5-155');
+  assert.equal(buildAbandonedCartNotificationId(6, 180), 'abandoned-6-180');
+
+  // Safely parses stored hidden/read ID arrays
+  const parsed = parseStoredIdSet('["low-stock-prod_a-s0","order-ord_1"]');
+  assert.equal(parsed.has('low-stock-prod_a-s0'), true);
+  assert.equal(parsed.has('order-ord_1'), true);
+  assert.equal(parseStoredIdSet('{bad json').size, 0);
 });

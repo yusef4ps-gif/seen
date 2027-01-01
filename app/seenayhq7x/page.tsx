@@ -150,6 +150,7 @@ export default function SuperAdminPage() {
   const [permMarketingMode, setPermMarketingMode] = useState<'allow' | 'hide' | 'inherit'>('inherit');
   const [permLegalMode, setPermLegalMode] = useState<'allow' | 'hide' | 'inherit'>('inherit');
   const [permAiMode, setPermAiMode] = useState<'allow' | 'hide' | 'inherit'>('inherit');
+  const [permAbandonedCartsMode, setPermAbandonedCartsMode] = useState<'allow' | 'hide' | 'inherit'>('inherit');
   const [isSavingPermissions, setIsSavingPermissions] = useState(false);
 
   // Store Subscription Renewal & Custom Dates Modal State
@@ -372,6 +373,7 @@ export default function SuperAdminPage() {
   const handleOpenPermissionsModal = (store: Store) => {
     const mktOverride = getStoreExplicitFeatureOverride(store, 'marketing_pixels');
     const legalOverride = getStoreExplicitFeatureOverride(store, 'legal_pages');
+    const cartsOverride = getStoreExplicitFeatureOverride(store, 'abandoned_carts');
     const cfg = parseJsonObject(store.themeConfig);
     const aiExplicit =
       typeof cfg?.permissions?.aiAdvisor === 'boolean'
@@ -382,6 +384,7 @@ export default function SuperAdminPage() {
 
     setPermMarketingMode(mktOverride === true ? 'allow' : mktOverride === false ? 'hide' : 'inherit');
     setPermLegalMode(legalOverride === true ? 'allow' : legalOverride === false ? 'hide' : 'inherit');
+    setPermAbandonedCartsMode(cartsOverride === true ? 'allow' : cartsOverride === false ? 'hide' : 'inherit');
     setPermAiMode(aiExplicit === true ? 'allow' : aiExplicit === false ? 'hide' : 'inherit');
     setPermissionsStore(store);
   };
@@ -397,6 +400,7 @@ export default function SuperAdminPage() {
         marketingPixels: toPayload(permMarketingMode),
         legalPages: toPayload(permLegalMode),
         aiAdvisor: toPayload(permAiMode),
+        abandonedCarts: toPayload(permAbandonedCartsMode),
       });
       if (res.success && res.store) {
         setStores((prev) => prev.map((s) => (s.id === permissionsStore.id ? (res.store as any) : s)));
@@ -2422,6 +2426,13 @@ export default function SuperAdminPage() {
                                   }`}>
                                     القانونية: {permSummary.legalPages.allowed ? 'متاح' : 'مخفي'}
                                   </span>
+                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                                    permSummary.abandonedCarts.allowed
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                                      : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slateDark-950 dark:text-slate-400 dark:border-slateDark-700'
+                                  }`}>
+                                    السلات: {permSummary.abandonedCarts.allowed ? 'متاح' : 'مخفي'}
+                                  </span>
                                 </button>
                               </td>
                               <td className="py-4 px-5">
@@ -2663,6 +2674,15 @@ export default function SuperAdminPage() {
             setMode: setPermLegalMode,
             inheritLabel: currentSummary.legalPages.planAllowed ? 'حسب الباقة (متاح)' : 'حسب الباقة (مخفي افتراضياً)',
             icon: <ShieldCheck className="w-4 h-4 text-indigo-600" />,
+          },
+          {
+            key: 'abandoned_carts',
+            title: 'استعادة وحذف السلات المتروكة',
+            description: 'إتاحة قسم السلات المتروكة وصلاحية حذفها لمالك المتجر (ويمكن للمالك تفويض حذفها لموظفيه من فريق العمل).',
+            mode: permAbandonedCartsMode,
+            setMode: setPermAbandonedCartsMode,
+            inheritLabel: currentSummary.abandonedCarts.planAllowed ? 'حسب الباقة (متاح)' : 'حسب الباقة (مخفي)',
+            icon: <ShoppingBag className="w-4 h-4 text-emerald-600" />,
           },
           {
             key: 'ai',

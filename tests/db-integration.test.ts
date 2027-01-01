@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import 'dotenv/config';
 import { prisma } from '../lib/prisma';
-import { isStoreFeatureAllowed } from '../lib/store-permissions';
+import { isStoreFeatureAllowed, canUserDeleteAbandonedCarts, parseStaffPermissions } from '../lib/store-permissions';
+import { buildLowStockNotificationInfo } from '../lib/notification-helpers';
 import { createAuthoritativeOrder } from '../lib/order-processor';
 import { buildRateLimitKey, consumeRateLimit } from '../lib/rate-limit';
 
@@ -385,6 +386,115 @@ test('DB integration: concurrent idempotency prevents duplicate orders, prevents
     await prisma.rateLimitEntry
       .deleteMany({ where: { key: buildRateLimitKey(rlScope, rlId) } })
       .catch(() => {});
+    if (storeId) {
+      await prisma.store.delete({ where: { id: storeId } }).catch(() => {});
+    }
+    if (ownerId) {
+      await prisma.user.delete({ where: { id: ownerId } }).catch(() => {});
+    }
+  }
+});
+
+test('DB integration: staff delegation, abandoned cart delete lifecycle, and custom lowStockAlert notification queries', async () => {
+  const uniquePrefix = `__staff_notif_test_${Date.now()}`;
+  let storeId: string | null = null;
+  let ownerId: string | null = null;
+  let staffId: string | null = null;
+
+  try {
+    const owner = await prisma.user.create({
+      data: {
+        name: 'Owner With Staff',
+        email: `${uniquePrefix}_owner@example.test`,
+        phone: '779991111',
+        password: '$2b$10$syntheticHashValueForIntegrationTestingOnly123456',
+        role: 'STORE_OWNER',
+        status: 'active',
+      },
+    });
+    ownerId = owner.id;
+
+    const store = await prisma.store.create({
+      data: {
+        slug: `${uniquePrefix}-store`,
+        name: 'Staff & Alert Store',
+        phone: '779991111',
+        baseCurrency: 'SAR',
+        ownerId: owner.id,
+        planTier: 'starter',
+        planStatus: 'active',
+        themeConfig: JSON.stringify({ permissions: { abandonedCarts: true } }),
+      },
+    });
+    storeId = store.id;
+
+    const staff = await prisma.user.create({
+      data: {
+        name: 'Store Staff Member',
+        email: `${uniquePrefix}_staff@example.test`,
+        phone: '779992222',
+        password: '$2b$10$syntheticHashValueForIntegrationTestingOnly123456',
+        role: 'STORE_STAFF',
+        status: 'active',
+        staffStoreId: store.id,
+        staffPermissions: JSON.stringify(['manage_orders', 'delete_abandoned_carts']),
+      },
+    });
+    staffId = staff.id;
+
+    const parsedPerms = parseStaffPermissions(staff.staffPermissions);
+    assert.deepEqual(parsedPerms, ['manage_orders', 'delete_abandoned_carts']);
+    assert.equal(canUserDeleteAbandonedCarts({ role: staff.role, permissions: parsedPerms }, store, []), true);
+
+    // Revoking abandoned_carts at store level immediately blocks even delegated staff
+    const revokedStore = {
+      ...store,
+      themeConfig: JSON.stringify({ permissions: { abandonedCarts: false } }),
+    };
+    assert.equal(canUserDeleteAbandonedCarts({ role: staff.role, permissions: parsedPerms }, revokedStore, []), false);
+
+    // Abandoned cart creation & deletion in Postgres
+    const cart = await prisma.abandonedCart.create({
+      data: {
+        storeId: store.id,
+        customerName: 'Abandoned Buyer',
+        customerPhone: '771234567',
+        total: 95,
+        items: JSON.stringify([{ productName: 'Test Item', quantity: 1, price: 95 }]),
+      },
+    });
+    await prisma.abandonedCart.delete({ where: { id: cart.id } });
+    const deletedCart = await prisma.abandonedCart.findUnique({ where: { id: cart.id } });
+    assert.equal(deletedCart, null);
+
+    // Low-stock notification threshold respect & direct product highlight links
+    const prodOut = await prisma.product.create({
+      data: { storeId: store.id, name: 'Sold Out Item', category: 'عام', price: 25, stock: 0, lowStockAlert: 5 },
+    });
+    const prodCustomLow = await prisma.product.create({
+      data: { storeId: store.id, name: 'Custom Alert Item', category: 'عام', price: 30, stock: 8, lowStockAlert: 10 },
+    });
+    const prodHealthy = await prisma.product.create({
+      data: { storeId: store.id, name: 'Healthy Item', category: 'عام', price: 40, stock: 12, lowStockAlert: 5 },
+    });
+
+    const candidates = await prisma.product.findMany({
+      where: { storeId: store.id, stock: { lte: 50 } },
+      orderBy: { stock: 'asc' },
+      select: { id: true, name: true, stock: true, lowStockAlert: true },
+    });
+    const filtered = candidates.filter((p) => p.stock <= (p.lowStockAlert && p.lowStockAlert > 0 ? p.lowStockAlert : 5));
+    assert.equal(filtered.some((p) => p.id === prodOut.id), true);
+    assert.equal(filtered.some((p) => p.id === prodCustomLow.id), true);
+    assert.equal(filtered.some((p) => p.id === prodHealthy.id), false);
+
+    const outInfo = buildLowStockNotificationInfo(prodOut, store.slug);
+    assert.equal(outInfo.id, `low-stock-${prodOut.id}-s0`);
+    assert.equal(outInfo.link, `/merchant/${store.slug}/products?highlight=${prodOut.id}`);
+  } finally {
+    if (staffId) {
+      await prisma.user.delete({ where: { id: staffId } }).catch(() => {});
+    }
     if (storeId) {
       await prisma.store.delete({ where: { id: storeId } }).catch(() => {});
     }

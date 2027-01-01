@@ -17,7 +17,8 @@ import BrandLogo from '@/components/BrandLogo';
 import ShareStoreModal from '@/components/ShareStoreModal';
 import { getStoreBySlugAction, getPlansAction } from '@/app/actions/store';
 import { getStoreNotificationsAction } from '@/app/actions/notifications';
-import { getUserStoresAction, switchStoreAction } from '@/app/actions/auth';
+import { getUserStoresAction, switchStoreAction, checkAuthStatusAction } from '@/app/actions/auth';
+import { isStoreFeatureAllowed, canStaffAccessNavSection } from '@/lib/store-permissions';
 import LiveVisitorPill from '@/components/LiveVisitorPill';
 import { MerchantStoreProvider } from '@/components/MerchantStoreContext';
 import { mutate as swrMutate } from 'swr';
@@ -25,6 +26,19 @@ import toast from 'react-hot-toast';
 
 import { authEngine } from '@/lib/auth-engine';
 import { User as AuthUser } from '@/lib/types';
+import {
+  NOTIFS_UPDATED_EVENT,
+  getReadNotifsStorageKey,
+  getHiddenNotifsStorageKey,
+  readReadNotifIds,
+  readHiddenNotifIds,
+  persistStoredIdSet,
+  dispatchNotifsUpdated,
+  buildBroadcastNotificationId,
+  buildOrderNotificationId,
+  buildAbandonedCartNotificationId,
+  buildLowStockNotificationInfo,
+} from '@/lib/notification-helpers';
 
 // 🔔 High-fidelity Web Audio sound chime for new order alerts (zero external dependencies)
 function playNotificationChime() {
@@ -131,18 +145,42 @@ export default function MerchantLayout({
   const [newReturnsCount, setNewReturnsCount] = useState(0);
 
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
+  const [hiddenNotifIds, setHiddenNotifIds] = useState<Set<string>>(() => new Set());
+  const storeRef = useRef<Store | null>(null);
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
   const isInitialLoadRef = useRef(true);
 
-  // Load read notifications from localStorage
+  useEffect(() => {
+    storeRef.current = store;
+  }, [store]);
+
+  // Load read & permanently dismissed notifications from localStorage + keep synced across views/tabs
   useEffect(() => {
     if (!slug) return;
-    try {
-      const stored = localStorage.getItem(`seen_read_notifs_${slug}`);
-      if (stored) {
-        setReadNotifIds(new Set(JSON.parse(stored)));
+    const syncStoredNotifState = () => {
+      setReadNotifIds(readReadNotifIds(slug));
+      setHiddenNotifIds(readHiddenNotifIds(slug));
+    };
+    syncStoredNotifState();
+
+    const handleCustomSync = (e: Event) => {
+      const detailSlug = (e as CustomEvent<{ slug?: string }>)?.detail?.slug;
+      if (!detailSlug || detailSlug === slug) {
+        syncStoredNotifState();
       }
-    } catch {}
+    };
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key === getReadNotifsStorageKey(slug) || e.key === getHiddenNotifsStorageKey(slug)) {
+        syncStoredNotifState();
+      }
+    };
+
+    window.addEventListener(NOTIFS_UPDATED_EVENT, handleCustomSync);
+    window.addEventListener('storage', handleStorageSync);
+    return () => {
+      window.removeEventListener(NOTIFS_UPDATED_EVENT, handleCustomSync);
+      window.removeEventListener('storage', handleStorageSync);
+    };
   }, [slug]);
 
   // Shared processor for notification data with real-time new order alerts
@@ -155,7 +193,8 @@ export default function MerchantLayout({
     const allBroadcasts = notifsData.systemBroadcasts || storeEngine.getBroadcasts() || [];
     if (allBroadcasts.length > 0) {
       allBroadcasts.forEach((bc: any) => {
-        const notifId = `broadcast-${bc.id}`;
+        const notifId = buildBroadcastNotificationId(bc.id);
+        if (hiddenNotifIds.has(notifId)) return;
         const isRead = readNotifIds.has(notifId);
         dynamicNotifs.push({
           id: notifId,
@@ -228,7 +267,8 @@ export default function MerchantLayout({
 
       // Build notification list items for each recent new order
       notifsData.recentNewOrders.forEach((ord: any) => {
-        const notifId = `order-${ord.id}`;
+        const notifId = buildOrderNotificationId(ord.id);
+        if (hiddenNotifIds.has(notifId)) return;
         const isRead = readNotifIds.has(notifId);
         let itemsCount = 0;
         try {
@@ -256,32 +296,35 @@ export default function MerchantLayout({
 
     // 2. Abandoned Carts
     if (notifsData.abandoned && notifsData.abandoned.count > 0) {
-      const notifId = `abandoned-${notifsData.abandoned.count}`;
-      const isRead = readNotifIds.has(notifId);
-      dynamicNotifs.push({
-        id: notifId,
-        type: 'warning',
-        title: 'سلات متروكة',
-        message: `يوجد ${notifsData.abandoned.count} سلات متروكة بقيمة ${formatCurrency(notifsData.abandoned.total, currentStore.baseCurrency)}، قم بمتابعتها.`,
-        time: 'جديد',
-        link: `/merchant/${slug}/abandoned-carts`,
-        isRead
-      });
-      if (!isRead) unread++;
-    }
-
-    // 3. Low Stock
-    if (notifsData.lowStock && notifsData.lowStock.length > 0) {
-      notifsData.lowStock.forEach((prod: any, idx: number) => {
-        const notifId = `low-stock-${prod.name}-${idx}`;
+      const notifId = buildAbandonedCartNotificationId(notifsData.abandoned.count, notifsData.abandoned.total);
+      if (!hiddenNotifIds.has(notifId)) {
         const isRead = readNotifIds.has(notifId);
         dynamicNotifs.push({
           id: notifId,
-          type: 'danger',
-          title: 'تنبيه المخزون',
-          message: `تنبيه: منتج "${prod.name}" قارب على النفاذ (باقي ${prod.stock} قطع فقط).`,
+          type: 'warning',
+          title: 'سلات متروكة',
+          message: `يوجد ${notifsData.abandoned.count} سلات متروكة بقيمة ${formatCurrency(notifsData.abandoned.total, currentStore.baseCurrency)}، قم بمتابعتها.`,
           time: 'جديد',
-          link: `/merchant/${slug}/inventory`,
+          link: `/merchant/${slug}/abandoned-carts`,
+          isRead
+        });
+        if (!isRead) unread++;
+      }
+    }
+
+    // 3. Low Stock & Out-of-Stock Products
+    if (notifsData.lowStock && notifsData.lowStock.length > 0) {
+      notifsData.lowStock.forEach((prod: any) => {
+        const info = buildLowStockNotificationInfo(prod, slug);
+        if (hiddenNotifIds.has(info.id)) return;
+        const isRead = readNotifIds.has(info.id);
+        dynamicNotifs.push({
+          id: info.id,
+          type: 'danger',
+          title: info.title,
+          message: info.message,
+          time: info.isOut ? 'نفذت الكمية' : 'تنبيه مستمر',
+          link: info.link,
           isRead
         });
         if (!isRead) unread++;
@@ -300,31 +343,35 @@ export default function MerchantLayout({
 
       if (notifsData.storeDetails.planStatus === 'expired' || (remaining <= 0 && notifsData.storeDetails.planStatus !== 'active' && notifsData.storeDetails.planStatus !== 'suspended')) {
         const notifId = `sub-expired`;
-        const isRead = readNotifIds.has(notifId);
-        dynamicNotifs.push({
-          id: notifId,
-          type: 'danger',
-          title: 'انتهاء الاشتراك',
-          message: `انتهت الفترة التجريبية المجانية الخاصة بك. يرجى الاشتراك في إحدى الباقات للاستمرار في استقبال الطلبات.`,
-          time: 'الآن',
-          link: `/merchant/${slug}/subscription`,
-          isRead
-        });
-        if (!isRead) unread++;
-      } else if (notifsData.storeDetails.planStatus === 'trial' || notifsData.storeDetails.planStatus === 'pending_approval') {
-        if (remaining <= 3 && remaining > 0) {
-          const notifId = `sub-trial-${remaining}`;
+        if (!hiddenNotifIds.has(notifId)) {
           const isRead = readNotifIds.has(notifId);
           dynamicNotifs.push({
             id: notifId,
-            type: 'info',
-            title: 'تنبيه الاشتراك',
-            message: `باقة المنصة الأساسية (الفترة التجريبية) ستنتهي بعد ${remaining} أيام، يرجى التجديد قريباً لتجنب الإيقاف.`,
-            time: 'اليوم',
+            type: 'danger',
+            title: 'انتهاء الاشتراك',
+            message: `انتهت الفترة التجريبية المجانية الخاصة بك. يرجى الاشتراك في إحدى الباقات للاستمرار في استقبال الطلبات.`,
+            time: 'الآن',
             link: `/merchant/${slug}/subscription`,
             isRead
           });
           if (!isRead) unread++;
+        }
+      } else if (notifsData.storeDetails.planStatus === 'trial' || notifsData.storeDetails.planStatus === 'pending_approval') {
+        if (remaining <= 3 && remaining > 0) {
+          const notifId = `sub-trial-${remaining}`;
+          if (!hiddenNotifIds.has(notifId)) {
+            const isRead = readNotifIds.has(notifId);
+            dynamicNotifs.push({
+              id: notifId,
+              type: 'info',
+              title: 'تنبيه الاشتراك',
+              message: `باقة المنصة الأساسية (الفترة التجريبية) ستنتهي بعد ${remaining} أيام، يرجى التجديد قريباً لتجنب الإيقاف.`,
+              time: 'اليوم',
+              link: `/merchant/${slug}/subscription`,
+              isRead
+            });
+            if (!isRead) unread++;
+          }
         }
       }
     }
@@ -337,25 +384,79 @@ export default function MerchantLayout({
     if (notifsData.newReturnsCount !== undefined) {
       setNewReturnsCount(notifsData.newReturnsCount);
     }
-  }, [slug, readNotifIds, router]);
+  }, [slug, readNotifIds, hiddenNotifIds, router]);
 
   const handleNotifDataRef = useRef(handleNotifData);
   useEffect(() => {
     handleNotifDataRef.current = handleNotifData;
   }, [handleNotifData]);
 
+  // Re-compute bell notifications immediately whenever read/hidden sets change
+  useEffect(() => {
+    if (notificationsData && store) {
+      handleNotifDataRef.current(notificationsData, store);
+    }
+  }, [notificationsData, store, readNotifIds, hiddenNotifIds]);
+
+  // Dismiss notification permanently on click so it never returns once inspected
+  const handleDismissNotification = useCallback((notifId: string) => {
+    setHiddenNotifIds(prev => {
+      if (prev.has(notifId)) return prev;
+      const updated = new Set(prev);
+      updated.add(notifId);
+      persistStoredIdSet(getHiddenNotifsStorageKey(slug), updated);
+      return updated;
+    });
+    setReadNotifIds(prev => {
+      if (prev.has(notifId)) return prev;
+      const updated = new Set(prev);
+      updated.add(notifId);
+      persistStoredIdSet(getReadNotifsStorageKey(slug), updated);
+      return updated;
+    });
+    setNotifications(prev => {
+      const remaining = prev.filter(n => n.id !== notifId);
+      setUnreadCount(remaining.filter(n => !n.isRead).length);
+      return remaining;
+    });
+    dispatchNotifsUpdated(slug);
+  }, [slug]);
+
+  const handleDismissAllNotifications = useCallback(() => {
+    const ids = notifications.map(n => String(n.id));
+    if (ids.length === 0) return;
+    setHiddenNotifIds(prev => {
+      const updated = new Set(prev);
+      ids.forEach(id => updated.add(id));
+      persistStoredIdSet(getHiddenNotifsStorageKey(slug), updated);
+      return updated;
+    });
+    setReadNotifIds(prev => {
+      const updated = new Set(prev);
+      ids.forEach(id => updated.add(id));
+      persistStoredIdSet(getReadNotifsStorageKey(slug), updated);
+      return updated;
+    });
+    setNotifications([]);
+    setUnreadCount(0);
+    dispatchNotifsUpdated(slug);
+  }, [notifications, slug]);
+
   // Mark single notification as read
   const handleMarkSingleAsRead = useCallback((notifId: string) => {
     setReadNotifIds(prev => {
+      if (prev.has(notifId)) return prev;
       const updated = new Set(prev);
       updated.add(notifId);
-      try {
-        localStorage.setItem(`seen_read_notifs_${slug}`, JSON.stringify(Array.from(updated)));
-      } catch {}
+      persistStoredIdSet(getReadNotifsStorageKey(slug), updated);
       return updated;
     });
-    setUnreadCount(prev => Math.max(0, prev - 1));
-    setNotifications(prev => prev.map(n => n.id === notifId ? { ...n, isRead: true } : n));
+    setNotifications(prev => {
+      const mapped = prev.map(n => n.id === notifId ? { ...n, isRead: true } : n);
+      setUnreadCount(mapped.filter(n => !n.isRead).length);
+      return mapped;
+    });
+    dispatchNotifsUpdated(slug);
     toast.success('تم تحديد الإشعار كمقروء ✅');
   }, [slug]);
 
@@ -365,11 +466,15 @@ export default function MerchantLayout({
     async function loadData() {
       if (slug) {
         try {
-          const [s, dbPlans, userStoresRes] = await Promise.all([
+          const [s, dbPlans, userStoresRes, authRes] = await Promise.all([
             getStoreBySlugAction(slug),
             getPlansAction(),
             getUserStoresAction().catch(() => null),
+            checkAuthStatusAction().catch(() => null),
           ]);
+          if (authRes?.isAuthenticated && authRes.user) {
+            setCurrentUser(authRes.user as any);
+          }
           if (dbPlans && dbPlans.length > 0) {
             storeEngine.setPlans(dbPlans);
             setPlans(dbPlans);
@@ -447,9 +552,11 @@ export default function MerchantLayout({
         if (!slug) return;
         
         // Single call to get store notifications
-        const notifsRes = await getStoreNotificationsAction(store?.id || slug);
+        const currentStore = storeRef.current;
+        const notifsRes = await getStoreNotificationsAction(currentStore?.id || slug);
         if (notifsRes?.success && notifsRes.data) {
-          handleNotifData(notifsRes.data, store);
+          setNotificationsData(notifsRes.data);
+          handleNotifDataRef.current(notifsRes.data, currentStore);
           
           if (notifsRes.data.storeDetails) {
             const sd = notifsRes.data.storeDetails;
@@ -478,7 +585,7 @@ export default function MerchantLayout({
       clearInterval(interval);
       window.removeEventListener('storage', handleStorage);
     };
-  }, [slug, router, handleNotifData]);
+  }, [slug, router]);
 
   // 🛡️ Route Permission Guard: If merchant is on a page whose feature was revoked, redirect immediately to dashboard
   useEffect(() => {
@@ -877,12 +984,21 @@ export default function MerchantLayout({
   const storePlan = plans.find(p => p.id === store.planTier) || storeEngine.getPlans().find(p => p.id === store.planTier);
   const activeFeatures = storePlan?.features || [];
   const navItems = allNavItems
-    .filter(item => item.id === 'notifications' || activeFeatures.includes(item.id))
+    .filter(item => {
+      if (item.id === 'notifications') return true;
+      if (item.id === 'abandoned_carts') {
+        return isStoreFeatureAllowed(store, plans, 'abandoned_carts');
+      }
+      return activeFeatures.includes(item.id);
+    })
     .filter(item => {
       if (isServiceStore) {
         if (['inventory', 'returns', 'abandoned_carts'].includes(item.id)) {
           return false;
         }
+      }
+      if (currentUser?.role === 'STORE_STAFF') {
+        return canStaffAccessNavSection(item.id, currentUser.permissions);
       }
       return true;
     });
@@ -1132,10 +1248,10 @@ export default function MerchantLayout({
                           <div 
                             key={n.id} 
                             onClick={() => {
-                              handleMarkSingleAsRead(n.id);
+                              handleDismissNotification(n.id);
+                              setIsNotificationsOpen(false);
                               if (n.link) {
                                 router.push(n.link);
-                                setIsNotificationsOpen(false);
                               }
                             }}
                             className={`p-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors flex items-start gap-3 cursor-pointer group ${
@@ -1185,20 +1301,34 @@ export default function MerchantLayout({
                       )}
                     </div>
 
-                    <div className="p-2.5 px-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/60 dark:bg-slate-800/30">
-                      <button 
-                        onClick={() => {
-                          const allIds = new Set(notifications.map(n => String(n.id)));
-                          setReadNotifIds(allIds);
-                          setUnreadCount(0);
-                          try {
-                            localStorage.setItem(`seen_read_notifs_${slug}`, JSON.stringify(Array.from(allIds)));
-                          } catch {}
-                        }} 
-                        className="text-[11px] font-bold text-teal-600 hover:text-teal-700 dark:text-teal-400 transition-colors"
-                      >
-                        تحديد الكل كمقروء
-                      </button>
+                    <div className="p-2.5 px-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-800/30">
+                      <div className="flex items-center gap-3">
+                        <button 
+                          onClick={() => {
+                            setReadNotifIds(prev => {
+                              const merged = new Set(prev);
+                              notifications.forEach(n => merged.add(String(n.id)));
+                              persistStoredIdSet(getReadNotifsStorageKey(slug), merged);
+                              return merged;
+                            });
+                            setUnreadCount(0);
+                            setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+                            dispatchNotifsUpdated(slug);
+                          }} 
+                          className="text-[11px] font-bold text-teal-600 hover:text-teal-700 dark:text-teal-400 transition-colors"
+                        >
+                          تحديد الكل كمقروء
+                        </button>
+                        {notifications.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleDismissAllNotifications}
+                            className="text-[11px] font-bold text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 transition-colors"
+                          >
+                            مسح التنبيهات
+                          </button>
+                        )}
+                      </div>
 
                       <Link
                         href={`/merchant/${slug}/notifications`}

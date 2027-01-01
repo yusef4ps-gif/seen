@@ -210,6 +210,7 @@ export interface StoreFeaturePermissions {
   marketingPixels?: boolean;
   legalPages?: boolean;
   aiAdvisor?: boolean;
+  abandonedCarts?: boolean;
 }
 
 export interface ThemeConfig {
@@ -330,6 +331,7 @@ export type StaffPermission =
   | 'manage_orders'
   | 'manage_customers'
   | 'manage_marketing'
+  | 'delete_abandoned_carts'
   | 'view_analytics'
   | 'manage_settings'
   | 'manage_theme';
