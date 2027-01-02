@@ -4,6 +4,7 @@ import 'dotenv/config';
 import { prisma } from '../lib/prisma';
 import { isStoreFeatureAllowed, canUserDeleteAbandonedCarts, parseStaffPermissions } from '../lib/store-permissions';
 import { buildLowStockNotificationInfo } from '../lib/notification-helpers';
+import { sanitizeCustomerForList, sanitizeOrderForList } from '../lib/network-lite';
 import { createAuthoritativeOrder } from '../lib/order-processor';
 import { buildRateLimitKey, consumeRateLimit } from '../lib/rate-limit';
 
@@ -491,6 +492,70 @@ test('DB integration: staff delegation, abandoned cart delete lifecycle, and cus
     const outInfo = buildLowStockNotificationInfo(prodOut, store.slug);
     assert.equal(outInfo.id, `low-stock-${prodOut.id}-s0`);
     assert.equal(outInfo.link, `/merchant/${store.slug}/products?highlight=${prodOut.id}`);
+
+    // Lightweight list sanitization for slow-network dashboards (strips base64 proofs/avatars while preserving lazy lookup)
+    const heavyDataUri = 'data:image/jpeg;base64,' + 'Z'.repeat(5000);
+    const heavyOrder = await prisma.order.create({
+      data: {
+        orderNumber: '#9100',
+        storeId: store.id,
+        customerName: 'Slow Net Customer',
+        customerPhone: '771234568',
+        city: 'عدن',
+        items: JSON.stringify([{ productId: prodOut.id, productName: prodOut.name, price: 25, quantity: 1, total: 25 }]),
+        subtotal: 25,
+        total: 25,
+        paymentMethod: 'kuraimi',
+        paymentProofUrl: heavyDataUri,
+      },
+    });
+    const [slimRows, proofIds] = await Promise.all([
+      prisma.order.findMany({
+        where: { storeId: store.id },
+        select: {
+          id: true,
+          orderNumber: true,
+          storeId: true,
+          customerName: true,
+          customerPhone: true,
+          items: true,
+          subtotal: true,
+          total: true,
+          paymentMethod: true,
+          paymentProofStatus: true,
+          status: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      prisma.order.findMany({
+        where: { storeId: store.id, AND: [{ paymentProofUrl: { not: null } }, { paymentProofUrl: { not: '' } }] },
+        select: { id: true },
+      }),
+    ]);
+    const proofSet = new Set(proofIds.map((r) => r.id));
+    const listItem = sanitizeOrderForList(slimRows[0], proofSet.has(slimRows[0].id));
+    assert.equal(listItem.hasPaymentProof, true);
+    assert.equal(listItem.paymentProofUrl, null);
+    assert.ok(Buffer.byteLength(JSON.stringify(listItem)) < 1024);
+
+    // Lazy payment proof query retrieves full base64 on demand
+    const lazyProof = await prisma.order.findUnique({
+      where: { id: heavyOrder.id },
+      select: { paymentProofUrl: true },
+    });
+    assert.equal(lazyProof?.paymentProofUrl, heavyDataUri);
+
+    const custWithAvatar = await prisma.customer.create({
+      data: {
+        storeId: store.id,
+        name: 'Avatar Customer',
+        phone: '771234569',
+        avatarUrl: heavyDataUri,
+      },
+    });
+    const safeCust = sanitizeCustomerForList(custWithAvatar);
+    assert.equal(safeCust.avatarUrl, null);
   } finally {
     if (staffId) {
       await prisma.user.delete({ where: { id: staffId } }).catch(() => {});

@@ -9,19 +9,38 @@ import {
   CalendarCheck, Download, FileText
 } from 'lucide-react';
 import { Store, Order, OrderStatus } from '@/lib/types';
-import { getStoreBySlugAction, getOrdersByStoreAction } from '@/app/actions/store';
-import { updateOrderStatusAction, verifyPaymentProofAction, createOrderReturnAction } from '@/app/actions/order';
+import { updateOrderStatusAction, verifyPaymentProofAction, createOrderReturnAction, getOrderPaymentProofAction } from '@/app/actions/order';
 import { formatCurrency } from '@/lib/currency-engine';
 import { useStoreData, useStoreOrders } from '@/lib/swr-hooks';
+import toast from 'react-hot-toast';
 
 export default function MerchantOrdersPage() {
   const params = useParams();
   const slug = params.slug as string;
 
   const { store } = useStoreData(slug);
-  const { orders = [], isLoading, mutate } = useStoreOrders(store?.id);
+  const { orders = [], error: ordersError, isLoading, isValidating, mutate } = useStoreOrders(store?.id);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
+  const [proofCache, setProofCache] = useState<Record<string, string>>({});
+  const [isLoadingProof, setIsLoadingProof] = useState(false);
+
+  const openReceiptModalForOrder = async (order: Order) => {
+    setSelectedOrder(order as any);
+    setIsReceiptModalOpen(true);
+    if (order.paymentProofUrl || proofCache[order.id] || !order.hasPaymentProof) return;
+    setIsLoadingProof(true);
+    try {
+      const res = await getOrderPaymentProofAction(order.id);
+      if (res.success && res.paymentProofUrl) {
+        setProofCache((prev) => ({ ...prev, [order.id]: res.paymentProofUrl! }));
+      }
+    } catch {
+      toast.error('تعذر تحميل صورة الإيصال، يرجى المحاولة مجدداً');
+    } finally {
+      setIsLoadingProof(false);
+    }
+  };
 
   const isServiceStore = (() => {
     if (!store) return false;
@@ -131,7 +150,37 @@ export default function MerchantOrdersPage() {
               : 'متابعة دورة حياة الطلبات، تدقيق إشعارات التحويل، وطباعة الفواتير الحرارية'}
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => mutate()}
+          disabled={isValidating}
+          className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors disabled:opacity-60"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isValidating ? 'animate-spin text-brand-600' : ''}`} />
+          <span>{isValidating ? 'جاري التحديث...' : 'تحديث الطلبات'}</span>
+        </button>
       </div>
+
+      {ordersError && (
+        <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="font-bold text-rose-700 dark:text-rose-300">
+            تعذر تحميل قائمة الطلبات بسبب ضعف الاتصال بقاعدة البيانات.
+          </span>
+          <button
+            type="button"
+            onClick={() => mutate()}
+            className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold transition-colors"
+          >
+            إعادة المحاولة 🔄
+          </button>
+        </div>
+      )}
+
+      {isLoading && orders.length === 0 && (
+        <div className="p-6 rounded-2xl bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slate-800 text-center text-xs font-bold text-slate-500 animate-pulse">
+          جاري تحميل الطلبات بشكل خفيف...
+        </div>
+      )}
 
       {/* Filter Tabs & Search */}
       <div className="p-4 rounded-2xl bg-white dark:bg-slateDark-900 border border-slate-200 dark:border-slate-800 space-y-3">
@@ -223,12 +272,9 @@ export default function MerchantOrdersPage() {
                        (!order.paymentMethod || String(order.paymentMethod) === 'undefined') ? 'غير محدد' : order.paymentMethod}
                     </div>
 
-                    {order.paymentProofUrl && (
+                    {(order.paymentProofUrl || order.hasPaymentProof) && (
                       <button
-                        onClick={() => {
-                          setSelectedOrder(order as any);
-                          setIsReceiptModalOpen(true);
-                        }}
+                        onClick={() => openReceiptModalForOrder(order as any)}
                         className={`mt-1 inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${
                           order.paymentProofStatus === 'verified'
                             ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400'
@@ -466,9 +512,14 @@ export default function MerchantOrdersPage() {
 
             <div className="p-6 space-y-4 text-xs">
               <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
-                {selectedOrder.paymentProofUrl ? (
+                {isLoadingProof ? (
+                  <div className="h-48 flex items-center justify-center text-slate-500 font-bold text-xs gap-2">
+                    <RefreshCw className="w-4 h-4 animate-spin text-brand-600" />
+                    <span>جاري تحميل صورة إشعار التحويل...</span>
+                  </div>
+                ) : (selectedOrder.paymentProofUrl || proofCache[selectedOrder.id]) ? (
                   <img
-                    src={selectedOrder.paymentProofUrl}
+                    src={selectedOrder.paymentProofUrl || proofCache[selectedOrder.id]}
                     alt="Receipt"
                     className="w-full h-64 object-contain"
                   />

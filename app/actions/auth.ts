@@ -11,7 +11,7 @@ import {
   createOtpChallengeToken,
   verifyOtpChallengeToken,
 } from '@/lib/session';
-import { isIpBlockedCached, invalidateBlockedIpCache } from '@/lib/server-cache';
+import { isIpBlockedCached, invalidateBlockedIpCache, getCachedStore } from '@/lib/server-cache';
 import {
   inspectUserConflictByEmail,
   inspectUserConflictByPhone,
@@ -150,36 +150,61 @@ export async function requireStoreOwner(
   targetStoreId: string,
   requiredPermission?: StaffPermission | 'OWNER_ONLY'
 ) {
-  const { userId, role } = await requireAuth();
+  const token = cookies().get('seen_session_token')?.value;
+  if (!token) {
+    throw new Error('Unauthorized');
+  }
 
-  if (role === 'SUPER_ADMIN') return true;
+  const payload = await verifySessionToken(token);
+  if (!payload || (payload.kind !== 'merchant' && payload.kind !== 'admin')) {
+    throw new Error('Unauthorized');
+  }
 
-  const store = await prisma.store.findFirst({
-    where: { OR: [{ id: targetStoreId }, { slug: targetStoreId }] },
-    select: { id: true, ownerId: true },
-  });
+  const cachedStore = getCachedStore(targetStoreId);
+  const hasCachedOwner = Boolean(cachedStore?.id && cachedStore?.ownerId);
 
-  if (!store) {
+  const [user, fetchedStore] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: payload.userId },
+      select: {
+        id: true,
+        role: true,
+        status: true,
+        staffStoreId: true,
+        staffPermissions: true,
+      },
+    }),
+    hasCachedOwner
+      ? Promise.resolve(cachedStore as { id: string; ownerId: string })
+      : prisma.store.findFirst({
+          where: { OR: [{ id: targetStoreId }, { slug: targetStoreId }] },
+          select: { id: true, ownerId: true },
+        }),
+  ]);
+
+  if (!user || user.status === 'suspended') {
+    throw new Error('Unauthorized');
+  }
+
+  if (user.role === 'SUPER_ADMIN') return true;
+
+  if (!fetchedStore) {
     throw new Error('Forbidden: You do not have access to this store.');
   }
 
-  if (store.ownerId === userId) {
+  if (fetchedStore.ownerId === user.id) {
     return true;
   }
 
-  if (role === 'STORE_STAFF') {
+  if (user.role === 'STORE_STAFF') {
     if (requiredPermission === 'OWNER_ONLY') {
       throw new Error('Forbidden: هذه العملية مخصصة لمالك المتجر فقط.');
     }
-    const staffUser = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { staffStoreId: true, staffPermissions: true, status: true },
-    });
-    if (!staffUser || staffUser.status === 'suspended' || staffUser.staffStoreId !== store.id) {
+    if (user.staffStoreId !== fetchedStore.id) {
       throw new Error('Forbidden: You do not have access to this store.');
     }
     if (requiredPermission) {
-      const perms = parseStaffPermissions(staffUser.staffPermissions);
+      const perms = parseStaffPermissions(user.staffPermissions);
       if (!perms.includes(requiredPermission)) {
         throw new Error('Forbidden: لا تملك صلاحية تنفيذ هذا الإجراء، يرجى مراجعة مالك المتجر.');
       }

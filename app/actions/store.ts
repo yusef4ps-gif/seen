@@ -2,12 +2,16 @@
 
 import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
+import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { requireAuth, requireStoreOwner, requireSuperAdmin, issueMerchantSessionCookies } from '@/app/actions/auth';
+import { verifySessionToken } from '@/lib/session';
 import { sendEmail, EmailTemplates } from '@/lib/notification-engine';
 import { INITIAL_PLANS } from '@/lib/initial-data';
 import { StoreFeaturePermissions, SubscriptionPlan } from '@/lib/types';
-import { isStoreFeatureAllowed, parseJsonObject } from '@/lib/store-permissions';
+import { isStoreFeatureAllowed, parseJsonObject, parseStaffPermissions } from '@/lib/store-permissions';
+import { fetchStoreNotificationsData } from '@/lib/notifications-server';
+import { isHeavyInlineMedia, sanitizeCustomerForList, sanitizeOrderForList } from '@/lib/network-lite';
 import {
   addCalendarMonths,
   buildAutoMonthlyRenewalRange,
@@ -33,6 +37,9 @@ import {
   getCachedProducts,
   setCachedProducts,
   invalidateCachedProducts,
+  getCachedOrders,
+  setCachedOrders,
+  invalidateCachedOrders,
   getCachedPlans,
   setCachedPlans,
   invalidateCachedPlans,
@@ -499,21 +506,184 @@ export async function getProductsByStoreAction(storeId: string, forceFresh = fal
   }
 }
 
-export async function getOrdersByStoreAction(storeId: string) {
+export async function getOrdersByStoreAction(
+  storeId: string,
+  options?: { take?: number; forceFresh?: boolean }
+) {
+  await requireStoreOwner(storeId);
+
+  const limit = Math.min(200, Math.max(10, options?.take || 100));
+  if (!options?.forceFresh && limit === 100) {
+    const cached = getCachedOrders(storeId);
+    if (cached) {
+      return cached;
+    }
+  }
+
+  return await measureOperation(
+    'db:get_orders_by_store',
+    async () => {
+      const [orders, proofOrderIds] = await Promise.all([
+        prisma.order.findMany({
+          where: { storeId },
+          orderBy: { createdAt: 'desc' },
+          take: limit,
+          select: {
+            id: true,
+            orderNumber: true,
+            storeId: true,
+            customerName: true,
+            customerPhone: true,
+            city: true,
+            address: true,
+            deliveryType: true,
+            items: true,
+            subtotal: true,
+            shippingCost: true,
+            discount: true,
+            total: true,
+            currency: true,
+            paymentMethod: true,
+            paymentProofStatus: true,
+            status: true,
+            notes: true,
+            customerId: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        }),
+        prisma.order.findMany({
+          where: {
+            storeId,
+            AND: [
+              { paymentProofUrl: { not: null } },
+              { paymentProofUrl: { not: '' } },
+            ],
+          },
+          select: { id: true },
+          orderBy: { createdAt: 'desc' },
+          take: limit,
+        }),
+      ]);
+
+      const proofIdSet = new Set(proofOrderIds.map((row) => row.id));
+      const sanitized = orders.map((o) => sanitizeOrderForList(o, proofIdSet.has(o.id)));
+
+      if (limit === 100) {
+        setCachedOrders(storeId, sanitized, 15_000);
+      }
+
+      return sanitized;
+    },
+    { slowThresholdMs: 1200, metadata: { storeId } }
+  );
+}
+
+export async function getMerchantBootstrapAction(slug: string) {
   try {
-    await requireStoreOwner(storeId);
-    const orders = await prisma.order.findMany({
-      where: { storeId },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-    });
-    return orders.map(o => ({
-      ...o,
-      items: o.items ? JSON.parse(o.items) : [],
-    }));
+    const token = cookies().get('seen_session_token')?.value;
+    if (!token) {
+      return { success: false, authenticated: false, authorized: false };
+    }
+
+    const payload = await verifySessionToken(token);
+    if (!payload || (payload.kind !== 'merchant' && payload.kind !== 'admin')) {
+      return { success: false, authenticated: false, authorized: false };
+    }
+
+    const [user, store, plans] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: payload.userId },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          role: true,
+          staffTitle: true,
+          staffStoreId: true,
+          staffPermissions: true,
+          status: true,
+          avatarUrl: true,
+        },
+      }),
+      getStoreBySlugAction(slug),
+      getPlansAction(),
+    ]);
+
+    if (!user || user.status === 'suspended') {
+      return { success: false, authenticated: false, authorized: false };
+    }
+
+    const isAuthorized =
+      !store
+        ? user.role === 'SUPER_ADMIN'
+        : user.role === 'SUPER_ADMIN' ||
+          store.ownerId === user.id ||
+          (user.role === 'STORE_STAFF' && user.staffStoreId === store.id);
+
+    const safeAvatar =
+      user.avatarUrl && !isHeavyInlineMedia(user.avatarUrl) ? user.avatarUrl : undefined;
+
+    const safeUser = {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone || '',
+      role: user.role,
+      staffTitle: user.staffTitle || undefined,
+      staffStoreId: user.staffStoreId || undefined,
+      permissions: user.role === 'STORE_STAFF' ? parseStaffPermissions(user.staffPermissions) : [],
+      status: user.status,
+      avatarUrl: safeAvatar,
+      storeId: payload.storeId || user.staffStoreId || undefined,
+    };
+
+    if (!store || !isAuthorized) {
+      return {
+        success: true,
+        authenticated: true,
+        authorized: isAuthorized,
+        user: safeUser,
+        store: store || null,
+        plans: plans || [],
+        userStores: [],
+        notifications: null,
+      };
+    }
+
+    const [userStores, notifications] = await Promise.all([
+      user.role === 'STORE_STAFF'
+        ? Promise.resolve([{ id: store.id, slug: store.slug, name: store.name, category: store.category }])
+        : prisma.store.findMany({
+            where: { ownerId: user.id },
+            orderBy: { createdAt: 'desc' },
+            select: {
+              id: true,
+              slug: true,
+              name: true,
+              category: true,
+            },
+          }),
+      fetchStoreNotificationsData(store.id).catch(() => null),
+    ]);
+
+    return {
+      success: true,
+      authenticated: true,
+      authorized: true,
+      user: safeUser,
+      store,
+      plans: plans || [],
+      userStores: userStores || [],
+      notifications,
+    };
   } catch (error) {
-    console.error('Error fetching orders:', error);
-    return [];
+    console.error('Error in getMerchantBootstrapAction:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'تعذر تحميل بيانات المتجر',
+    };
   }
 }
 
@@ -804,11 +974,32 @@ export async function updateStorePermissionsAction(
 export async function getStoreCustomersAction(storeId: string) {
   try {
     await requireStoreOwner(storeId);
-    // 1. Fetch all registered customers, orders, and in-platform message threads for this store
-    const [customers, allStoreOrders, messageThreads] = await Promise.all([
+    // 1. Fetch lightweight registered customer profiles, short external avatars, orders, and chat summaries
+    const [customers, externalAvatars, allStoreOrders, messageThreads] = await Promise.all([
       prisma.customer.findMany({
         where: { storeId },
         orderBy: { lastLoginAt: 'desc' },
+        select: {
+          id: true,
+          storeId: true,
+          name: true,
+          email: true,
+          phone: true,
+          authProvider: true,
+          totalSpent: true,
+          ordersCount: true,
+          lastLoginAt: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      prisma.customer.findMany({
+        where: {
+          storeId,
+          avatarUrl: { not: null },
+          NOT: { avatarUrl: { startsWith: 'data:' } },
+        },
+        select: { id: true, avatarUrl: true },
       }),
       prisma.order.findMany({
         where: { storeId },
@@ -829,6 +1020,8 @@ export async function getStoreCustomersAction(storeId: string) {
         select: { key: true, value: true },
       }),
     ]);
+
+    const avatarMap = new Map(externalAvatars.map((a) => [a.id, a.avatarUrl]));
 
     const threadStatsMap = new Map<
       string,
@@ -900,10 +1093,11 @@ export async function getStoreCustomersAction(storeId: string) {
           }).catch(err => console.error('Failed to link orders to customer:', err));
         }
 
+        // isActive logic without forcing extra DB writes inside every read
         const lastLoginMs = cust.lastLoginAt ? new Date(cust.lastLoginAt).getTime() : 0;
         const lastOrderMs = latestValidOrder?.createdAt ? new Date(latestValidOrder.createdAt).getTime() : 0;
         const isRecentlyActive = Math.max(lastLoginMs, lastOrderMs) >= thirtyDaysAgoMs;
-        const isActive = cust.authProvider !== 'guest' ? isRecentlyActive || Boolean(cust.password) : isRecentlyActive;
+        const isActive = cust.authProvider !== 'guest' ? true : isRecentlyActive;
         const msgSummary = threadStatsMap.get(cust.id) || {
           messagesCount: 0,
           unreadFromCustomer: 0,
@@ -911,8 +1105,9 @@ export async function getStoreCustomersAction(storeId: string) {
           lastMessagePreview: null,
         };
 
-        return {
+        return sanitizeCustomerForList({
           ...cust,
+          avatarUrl: avatarMap.get(cust.id) || null,
           ordersCount: computedCount,
           totalSpent: computedTotal,
           lastOrderAt: latestValidOrder?.createdAt || null,
@@ -920,7 +1115,7 @@ export async function getStoreCustomersAction(storeId: string) {
           lastOrderStatus: latestValidOrder?.status || null,
           isActive,
           ...msgSummary,
-        };
+        });
       })
     );
 

@@ -16,6 +16,13 @@ import {
   parseStoredIdSet,
 } from '../lib/notification-helpers';
 import {
+  isHeavyInlineMedia,
+  parseOrderItemsSafe,
+  sanitizeOrderForList,
+  sanitizeCustomerForList,
+  getAdaptivePollingConfig,
+} from '../lib/network-lite';
+import {
   normalizePlatformOfferingMode,
   isServiceCreationAllowed,
   isStoreCreationAllowed,
@@ -1099,4 +1106,61 @@ test('notification-helpers: builds stable product-and-stock IDs, out-of-stock wo
   assert.equal(parsed.has('low-stock-prod_a-s0'), true);
   assert.equal(parsed.has('order-ord_1'), true);
   assert.equal(parseStoredIdSet('{bad json').size, 0);
+});
+
+test('network-lite: strips heavy base64 proof/avatars from list payloads while preserving flags and adaptive polling', () => {
+  const bigBase64 = 'data:image/jpeg;base64,' + 'A'.repeat(4000);
+  const shortUrl = 'https://cdn.example.com/proof.jpg';
+
+  assert.equal(isHeavyInlineMedia(bigBase64), true);
+  assert.equal(isHeavyInlineMedia(shortUrl), false);
+
+  const sanitizedOrder = sanitizeOrderForList(
+    {
+      id: 'ord_1',
+      orderNumber: '#1003',
+      paymentProofUrl: bigBase64,
+      items: JSON.stringify([{ productName: 'ChatGPT', productImage: bigBase64, quantity: 1 }]),
+    },
+    true
+  );
+  assert.equal(sanitizedOrder.hasPaymentProof, true);
+  assert.equal(sanitizedOrder.paymentProofUrl, null);
+  assert.equal(sanitizedOrder.items[0].productImage, '');
+
+  // Keeps short remote proof URL and handles malformed items JSON safely
+  const safeUrlOrder = sanitizeOrderForList({
+    id: 'ord_2',
+    paymentProofUrl: shortUrl,
+    items: '{broken-json',
+  });
+  assert.equal(safeUrlOrder.hasPaymentProof, true);
+  assert.equal(safeUrlOrder.paymentProofUrl, shortUrl);
+  assert.deepEqual(safeUrlOrder.items, []);
+
+  // Strips passwords & heavy inline avatars from customer lists
+  const safeCust = sanitizeCustomerForList({
+    id: 'c1',
+    name: 'Test Customer',
+    password: 'secret-bcrypt-hash',
+    resetToken: 'tok123',
+    avatarUrl: bigBase64,
+  }) as any;
+  assert.equal('password' in safeCust, false);
+  assert.equal('resetToken' in safeCust, false);
+  assert.equal(safeCust.avatarUrl, null);
+
+  // Keeps lightweight remote https avatar URL
+  const googleCust = sanitizeCustomerForList({
+    id: 'c2',
+    name: 'Google User',
+    avatarUrl: 'https://lh3.googleusercontent.com/a/avatar',
+  });
+  assert.equal(googleCust.avatarUrl, 'https://lh3.googleusercontent.com/a/avatar');
+
+  // Adaptive polling relaxes intervals on 0.5-1.5 Mbps connections
+  const slowCfg = getAdaptivePollingConfig(true);
+  assert.equal(slowCfg.ordersRefreshMs, 0);
+  assert.ok(slowCfg.notificationsRefreshMs >= 60_000);
+  assert.ok(slowCfg.visitorsRefreshMs >= 30_000);
 });

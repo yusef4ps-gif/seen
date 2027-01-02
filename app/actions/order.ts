@@ -10,7 +10,7 @@ import { convertCurrency } from '@/lib/currency-engine';
 import { extractDigitalMetaFromTags } from '@/lib/digital-assets';
 import { createAuthoritativeOrder } from '@/lib/order-processor';
 import { enforceServerRateLimit } from '@/lib/rate-limit';
-import { invalidateCachedProducts, invalidateCachedCoupons, invalidateCachedNotifications } from '@/lib/server-cache';
+import { invalidateCachedProducts, invalidateCachedCoupons, invalidateCachedNotifications, invalidateCachedOrders } from '@/lib/server-cache';
 import { authorizeOrderAccess, isSequentialOrderNumberLookup } from '@/lib/order-auth';
 import { getCurrentCustomerAction } from '@/app/actions/customer-auth';
 import { toSafeClientError } from '@/lib/security-utils';
@@ -87,6 +87,7 @@ export async function updateOrderStatusAction(id: string, status: string) {
     });
 
     invalidateCachedNotifications(order.storeId);
+    invalidateCachedOrders(order.storeId);
 
     // Send Delivery Notification and Review Request
     if (status === 'delivered' && order.status !== 'delivered') {
@@ -157,10 +158,38 @@ export async function verifyPaymentProofAction(id: string, status: string) {
         status: status === 'verified' ? 'processing' : 'pending_payment'
       }
     });
+    invalidateCachedNotifications(orderObj.storeId);
+    invalidateCachedOrders(orderObj.storeId);
     return { success: true, order };
   } catch (error) {
     console.error('Error verifying payment:', error);
     return { success: false, error: toSafeClientError(error, 'تعذر تأكيد إيصال الدفع.') };
+  }
+}
+
+export async function getOrderPaymentProofAction(orderId: string) {
+  try {
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+      select: {
+        id: true,
+        storeId: true,
+        paymentProofUrl: true,
+        paymentProofStatus: true,
+      },
+    });
+    if (!order) {
+      return { success: false, error: 'الطلب غير موجود' };
+    }
+    await requireStoreOwner(order.storeId);
+    return {
+      success: true,
+      paymentProofUrl: order.paymentProofUrl || '',
+      paymentProofStatus: order.paymentProofStatus || 'unverified',
+    };
+  } catch (error) {
+    console.error('Error loading payment proof:', error);
+    return { success: false, error: toSafeClientError(error, 'تعذر تحميل صورة الإيصال.') };
   }
 }
 
@@ -249,6 +278,8 @@ export async function createOrderReturnAction(data: { orderId: string; storeId: 
         data: { status: isFullReturn ? 'returned' : 'partially_returned' }
       });
     }
+    invalidateCachedNotifications(data.storeId);
+    invalidateCachedOrders(data.storeId);
 
     return { success: true, orderReturn };
   } catch (error) {
@@ -321,6 +352,7 @@ export async function customerConfirmDeliveryAction(orderId: string) {
     });
 
     invalidateCachedNotifications(order.storeId);
+    invalidateCachedOrders(order.storeId);
 
     return { success: true, order: updatedOrder };
   } catch (error) {
@@ -620,6 +652,7 @@ export async function requestOrderReturnAction(data: { orderId: string; reason: 
     });
 
     invalidateCachedNotifications(order.storeId);
+    invalidateCachedOrders(order.storeId);
 
     return { success: true, orderReturn };
   } catch (error) {

@@ -1,27 +1,27 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { 
   LineChart, BarChart2, PieChart, Download, Calendar, TrendingUp, Package, 
   ArrowDownUp, AlertTriangle, ArrowRight, ShoppingCart, RefreshCcw, Users,
   Briefcase, CalendarCheck, CheckCircle2, Award, Clock
 } from 'lucide-react';
-import { getStoreBySlugAction, getProductsByStoreAction, getOrdersByStoreAction } from '@/app/actions/store';
-import { Store, Product, Order, CurrencyCode } from '@/lib/types';
+import { CurrencyCode } from '@/lib/types';
 import { formatCurrency } from '@/lib/currency-engine';
+import { useStoreData, useStoreOrders, useStoreProducts } from '@/lib/swr-hooks';
 
 export default function MerchantReportsPage() {
   const params = useParams();
   const slug = params.slug as string;
 
-  const [store, setStore] = useState<Store | null>(null);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [orders, setOrders] = useState<any[]>([]);
+  const { store } = useStoreData(slug);
+  const { products = [] } = useStoreProducts(store?.id);
+  const { orders = [] } = useStoreOrders(store?.id);
   
   const [activeView, setActiveView] = useState<'hub' | 'sales' | 'inventory' | 'returns' | 'orders'>('hub');
 
-  const [dateFilter, setDateFilter] = useState<'today' | 'yesterday' | 'this_week' | 'this_month' | 'this_year' | 'custom' | 'all'>('this_month');
+  const [dateFilter, setDateFilter] = useState<'today' | 'yesterday' | 'this_week' | 'last_30_days' | 'this_month' | 'this_year' | 'custom' | 'all'>('last_30_days');
   const [dateRange, setDateRange] = useState({ start: '', end: '' });
   
   // Extra filter for sales charts
@@ -29,22 +29,6 @@ export default function MerchantReportsPage() {
 
   // Inventory/Services tab filter
   const [inventoryTab, setInventoryTab] = useState<'best-seller' | 'profitable' | 'least-sold' | 'subscriptions' | 'low-stock'>('best-seller');
-
-  useEffect(() => {
-    async function init() {
-      if (slug) {
-        const s = await getStoreBySlugAction(slug);
-        if (s) {
-          setStore(s as any);
-          const prods = await getProductsByStoreAction(s.id);
-          setProducts(prods as any);
-          const ords = await getOrdersByStoreAction(s.id);
-          setOrders(ords);
-        }
-      }
-    }
-    init();
-  }, [slug]);
 
   if (!store) {
     return (
@@ -67,6 +51,7 @@ export default function MerchantReportsPage() {
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const startOfYesterday = new Date(startOfToday.getTime() - 24 * 60 * 60 * 1000);
   const startOfWeek = new Date(startOfToday.getTime() - now.getDay() * 24 * 60 * 60 * 1000);
+  const startOfLast30Days = new Date(startOfToday.getTime() - 30 * 24 * 60 * 60 * 1000);
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
   const startOfYear = new Date(now.getFullYear(), 0, 1);
 
@@ -75,6 +60,7 @@ export default function MerchantReportsPage() {
     if (dateFilter === 'today') return orderDate >= startOfToday;
     if (dateFilter === 'yesterday') return orderDate >= startOfYesterday && orderDate < startOfToday;
     if (dateFilter === 'this_week') return orderDate >= startOfWeek;
+    if (dateFilter === 'last_30_days') return orderDate >= startOfLast30Days;
     if (dateFilter === 'this_month') return orderDate >= startOfMonth;
     if (dateFilter === 'this_year') return orderDate >= startOfYear;
     if (dateFilter === 'custom' && dateRange.start && dateRange.end) {
@@ -337,7 +323,7 @@ export default function MerchantReportsPage() {
     } else if (inventoryTab === 'least-sold') {
       displayProducts.sort((a, b) => a.realSalesCount - b.realSalesCount);
     } else if (inventoryTab === 'subscriptions') {
-      displayProducts = displayProducts.filter(p => p.tags?.some(t => t.startsWith('subscription:')));
+      displayProducts = displayProducts.filter(p => p.tags?.some((t: string) => t.startsWith('subscription:')));
     } else if (inventoryTab === 'low-stock' && !isServiceStore) {
       displayProducts = displayProducts.filter(p => p.stock <= p.lowStockAlert);
     }
@@ -603,6 +589,7 @@ export default function MerchantReportsPage() {
               onChange={(e: any) => setDateFilter(e.target.value)}
               className="bg-transparent text-sm font-bold text-slate-700 dark:text-slate-300 outline-none pl-4 pr-2"
             >
+              <option value="last_30_days">آخر 30 يوماً</option>
               <option value="today">اليوم</option>
               <option value="yesterday">أمس</option>
               <option value="this_week">هذا الأسبوع</option>

@@ -116,6 +116,7 @@ export interface Order {
   currency: CurrencyCode | string;
   paymentMethod: PaymentMethodType | string;
   paymentProofUrl?: string | null; // Receipt screenshot
+  hasPaymentProof?: boolean;
   paymentProofStatus?: 'unverified' | 'verified' | 'rejected' | string | null;
   status: OrderStatus | string;
   notes?: string | null;

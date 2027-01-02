@@ -1,17 +1,13 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useParams } from 'next/navigation';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area } from 'recharts';
-import { useMemo } from 'react';
 import Link from 'next/link';
 import { 
-  TrendingUp, ShoppingBag, Users, DollarSign, Package, 
-  ArrowUpRight, ArrowDownRight, Clock, CheckCircle2, AlertCircle, 
-  Plus, Bot, Eye, EyeOff, Sparkles, ExternalLink, Printer, ChevronLeft, Calendar, CalendarDays,
-  ShoppingCart, RefreshCcw, Briefcase, CalendarCheck, Star, Award
+  TrendingUp, Users, Package, 
+  AlertCircle, Eye, EyeOff, ChevronLeft, Calendar,
+  ShoppingCart, RefreshCcw, Briefcase, CalendarCheck, Star, RefreshCw
 } from 'lucide-react';
-import { Store, Order, Product } from '@/lib/types';
 import { formatCurrency } from '@/lib/currency-engine';
 import ActiveVisitorsCounter from '@/components/ActiveVisitorsCounter';
 import { useStoreData, useStoreOrders, useStoreProducts } from '@/lib/swr-hooks';
@@ -21,11 +17,21 @@ export default function MerchantOverviewPage() {
   const slug = params.slug as string;
 
   const { store } = useStoreData(slug);
-  const { orders = [] } = useStoreOrders(store?.id);
-  const { products = [] } = useStoreProducts(store?.id);
+  const {
+    orders = [],
+    error: ordersError,
+    isLoading: isLoadingOrders,
+    isValidating: isValidatingOrders,
+    mutate: mutateOrders,
+  } = useStoreOrders(store?.id);
+  const {
+    products = [],
+    isLoading: isLoadingProducts,
+    mutate: mutateProducts,
+  } = useStoreProducts(store?.id);
   const [isOrdersVisible, setIsOrdersVisible] = useState(true);
 
-  const [dateFilter, setDateFilter] = useState('this_month');
+  const [dateFilter, setDateFilter] = useState('last_30_days');
   const [dateRange, setDateRange] = useState({ start: '', end: '' });
 
   const filteredOrders = useMemo(() => {
@@ -34,6 +40,7 @@ export default function MerchantOverviewPage() {
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const startOfYesterday = new Date(startOfToday.getTime() - 24 * 60 * 60 * 1000);
     const startOfWeek = new Date(startOfToday.getTime() - now.getDay() * 24 * 60 * 60 * 1000);
+    const startOfLast30Days = new Date(startOfToday.getTime() - 30 * 24 * 60 * 60 * 1000);
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const startOfYear = new Date(now.getFullYear(), 0, 1);
     
@@ -43,6 +50,7 @@ export default function MerchantOverviewPage() {
       if (dateFilter === 'today') return orderDate >= startOfToday;
       if (dateFilter === 'yesterday') return orderDate >= startOfYesterday && orderDate < startOfToday;
       if (dateFilter === 'this_week') return orderDate >= startOfWeek;
+      if (dateFilter === 'last_30_days') return orderDate >= startOfLast30Days;
       if (dateFilter === 'this_month') return orderDate >= startOfMonth;
       if (dateFilter === 'this_year') return orderDate >= startOfYear;
       if (dateFilter === 'custom' && dateRange.start && dateRange.end) {
@@ -55,21 +63,7 @@ export default function MerchantOverviewPage() {
     });
   }, [orders, dateFilter, dateRange]);
 
-  const chartData = useMemo(() => {
-    const dataByDate: Record<string, number> = {};
-    filteredOrders.forEach(o => {
-      if (o.status === 'cancelled') return;
-      const d = o.createdAt ? new Date(o.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
-      dataByDate[d] = (dataByDate[d] || 0) + o.total;
-    });
-    
-    return Object.entries(dataByDate)
-      .sort((a,b) => a[0].localeCompare(b[0]))
-      .map(([date, total]) => ({
-        date: new Date(date).toLocaleDateString('ar-YE', { month: 'short', day: 'numeric' }),
-        total
-      }));
-  }, [filteredOrders]);
+  const isWaitingInitialOrders = isLoadingOrders && orders.length === 0;
 
 
   const totalRevenue = useMemo(() => filteredOrders.reduce((sum, o) => sum + (o.status !== 'cancelled' ? o.total : 0), 0), [filteredOrders]);
@@ -110,6 +104,7 @@ export default function MerchantOverviewPage() {
               onChange={(e: any) => setDateFilter(e.target.value)}
               className="bg-transparent text-sm font-bold text-slate-700 dark:text-slate-300 outline-none border-none cursor-pointer pr-1 pl-4"
             >
+              <option value="last_30_days">آخر 30 يوماً</option>
               <option value="today">اليوم</option>
               <option value="yesterday">أمس</option>
               <option value="this_week">هذا الأسبوع</option>
@@ -119,6 +114,19 @@ export default function MerchantOverviewPage() {
               <option value="all">كل الوقت</option>
             </select>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              mutateOrders();
+              mutateProducts();
+            }}
+            disabled={isValidatingOrders}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors disabled:opacity-60"
+            title="تحديث بيانات لوحة التحكم الآن"
+          >
+            <RefreshCw className={`w-4 h-4 ${isValidatingOrders ? 'animate-spin text-teal-600' : ''}`} />
+            <span>{isValidatingOrders ? 'جاري التحديث...' : 'تحديث'}</span>
+          </button>
           {dateFilter === 'custom' && (
             <div className="flex items-center gap-2 animate-in fade-in slide-in-from-right-4 bg-slate-50 dark:bg-slate-800 px-3 py-2 rounded-2xl border border-slate-100 dark:border-slate-800">
               <input type="date" value={dateRange.start} onChange={(e) => setDateRange(prev => ({...prev, start: e.target.value}))} className="px-2 py-1 rounded-lg text-xs border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none font-mono" />
@@ -128,6 +136,39 @@ export default function MerchantOverviewPage() {
           )}
         </div>
       </div>
+
+      {/* Connection / Fetch Status Notice */}
+      {ordersError && (
+        <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 font-bold text-rose-700 dark:text-rose-300">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>تعذر جلب أحدث الطلبات من قاعدة البيانات (قد يكون الاتصال ضعيفاً).</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => mutateOrders()}
+            className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold transition-colors flex items-center gap-1.5"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>إعادة المحاولة الآن</span>
+          </button>
+        </div>
+      )}
+
+      {!isWaitingInitialOrders && !ordersError && orders.length > 0 && filteredOrders.length === 0 && (
+        <div className="p-3.5 px-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-bold text-amber-800 dark:text-amber-300">
+            لا توجد طلبات مسجلة ضمن الفترة المحددة حالياً، بينما يوجد لديك {orders.length} طلبات في فترات أخرى.
+          </span>
+          <button
+            type="button"
+            onClick={() => setDateFilter('all')}
+            className="px-3 py-1 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold transition-colors"
+          >
+            عرض كل الوقت ({orders.length})
+          </button>
+        </div>
+      )}
 
       {/* 4 Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
@@ -143,10 +184,18 @@ export default function MerchantOverviewPage() {
             </div>
           </div>
           <div className="mt-2 relative z-10">
-            <h3 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white">{formatCurrency(totalRevenue, store.baseCurrency as any)}</h3>
+            <h3 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white">
+              {isWaitingInitialOrders ? '...' : formatCurrency(totalRevenue, store.baseCurrency as any)}
+            </h3>
             <div className="flex items-center gap-1.5 mt-3 text-xs font-bold text-emerald-600 dark:text-emerald-400">
-              <span>{completedOrders} مكتمل</span>
-              <span className="text-slate-400 font-medium">من {filteredOrders.filter(o => o.status !== 'cancelled').length} طلبات فعالة</span>
+              {isWaitingInitialOrders ? (
+                <span className="text-slate-400 font-medium animate-pulse">جاري جلب الطلبات من قاعدة البيانات...</span>
+              ) : (
+                <>
+                  <span>{completedOrders} مكتمل</span>
+                  <span className="text-slate-400 font-medium">من {filteredOrders.filter(o => o.status !== 'cancelled').length} طلبات فعالة</span>
+                </>
+              )}
             </div>
           </div>
         </Link>
@@ -162,10 +211,12 @@ export default function MerchantOverviewPage() {
             </div>
           </div>
           <div className="mt-2 relative z-10">
-            <h3 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white">{new Set(filteredOrders.map(o => o.customerId || o.customerPhone || o.id)).size}</h3>
+            <h3 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white">
+              {isWaitingInitialOrders ? '...' : new Set(filteredOrders.map(o => o.customerId || o.customerPhone || o.id)).size}
+            </h3>
             <div className="flex items-center gap-1.5 mt-3 text-xs font-bold text-blue-600 dark:text-blue-400">
               <span>عملاء فريدون</span>
-              <span className="text-slate-400 font-medium">حسب الفترة المحددة</span>
+              <span className="text-slate-400 font-medium">{isWaitingInitialOrders ? 'جاري التحميل...' : 'حسب الفترة المحددة'}</span>
             </div>
           </div>
         </Link>
@@ -181,9 +232,11 @@ export default function MerchantOverviewPage() {
             </div>
           </div>
           <div className="mt-2 relative z-10">
-            <h3 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white">{filteredOrders.length}</h3>
+            <h3 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white">
+              {isWaitingInitialOrders ? '...' : filteredOrders.length}
+            </h3>
             <div className="flex items-center gap-1.5 mt-3 text-xs font-bold text-emerald-600 dark:text-emerald-400">
-              <span>{pendingOrders} قيد المعالجة</span>
+              <span>{isWaitingInitialOrders ? 'جاري التحميل...' : `${pendingOrders} قيد المعالجة`}</span>
               <span className="text-slate-400 font-medium">في هذه الفترة</span>
             </div>
           </div>
@@ -204,13 +257,15 @@ export default function MerchantOverviewPage() {
           </div>
           <div className="mt-2 relative z-10">
             <h3 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white">
-              {isServiceStore 
+              {isWaitingInitialOrders
+                ? '...'
+                : isServiceStore
                 ? filteredOrders.filter(o => ['processing', 'shipped', 'new'].includes(o.status as string)).length
                 : filteredOrders.filter(o => ['returned', 'partially_returned'].includes(o.status as string)).length
               }
             </h3>
             <div className="flex items-center gap-1.5 mt-3 text-xs font-bold text-emerald-500">
-              <span>نشط حالياً ⚡</span>
+              <span>{isWaitingInitialOrders ? 'جاري التحميل...' : 'نشط حالياً ⚡'}</span>
             </div>
           </div>
         </Link>
@@ -242,7 +297,7 @@ export default function MerchantOverviewPage() {
             </div>
             <div>
               <h3 className="text-lg font-black text-slate-900 dark:text-white">
-                {lowStockCount} أصناف منخفضة
+                {isLoadingProducts && products.length === 0 ? '...' : `${lowStockCount} أصناف منخفضة`}
               </h3>
               <p className="text-xs text-amber-600 font-bold mt-1">
                 تحتاج إعادة توريد (تنبيه المخزون)

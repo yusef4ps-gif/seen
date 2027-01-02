@@ -8,17 +8,23 @@ import {
   ShoppingCart, Bot, Settings, ExternalLink, ShieldCheck, Bell, 
   Menu, X, Sparkles, RefreshCw, Users, ArrowUpRight, Palette,
   Ticket, Tag, BarChart, History, LogOut, Star, Crown, Lock, ShieldAlert,
-  CheckCircle2, Briefcase, CalendarCheck, Share2, CreditCard, Check, ChevronLeft, ChevronRight
+  CheckCircle2, Briefcase, CalendarCheck, Share2, CreditCard, Check, ChevronLeft, ChevronRight, Zap
 } from 'lucide-react';
 import { storeEngine } from '@/lib/store-engine';
 import { Store, SystemBroadcast, SubscriptionPlan } from '@/lib/types';
 import { formatCurrency } from '@/lib/currency-engine';
 import BrandLogo from '@/components/BrandLogo';
 import ShareStoreModal from '@/components/ShareStoreModal';
-import { getStoreBySlugAction, getPlansAction } from '@/app/actions/store';
+import { getMerchantBootstrapAction } from '@/app/actions/store';
 import { getStoreNotificationsAction } from '@/app/actions/notifications';
-import { getUserStoresAction, switchStoreAction, checkAuthStatusAction } from '@/app/actions/auth';
+import { switchStoreAction } from '@/app/actions/auth';
 import { isStoreFeatureAllowed, canStaffAccessNavSection } from '@/lib/store-permissions';
+import {
+  getAdaptivePollingConfig,
+  LITE_MODE_EVENT,
+  setLiteModePreference,
+  writeMerchantSwrFallback,
+} from '@/lib/network-lite';
 import LiveVisitorPill from '@/components/LiveVisitorPill';
 import { MerchantStoreProvider } from '@/components/MerchantStoreContext';
 import { mutate as swrMutate } from 'swr';
@@ -134,6 +140,7 @@ export default function MerchantLayout({
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isLiteMode, setIsLiteMode] = useState(false);
   
   // Multi-store accounts support
   const [merchantStores, setMerchantStores] = useState<any[]>([]);
@@ -462,55 +469,58 @@ export default function MerchantLayout({
 
   useEffect(() => {
     setCurrentUser(authEngine.getCurrentUser());
-    
+
     async function loadData() {
-      if (slug) {
-        try {
-          const [s, dbPlans, userStoresRes, authRes] = await Promise.all([
-            getStoreBySlugAction(slug),
-            getPlansAction(),
-            getUserStoresAction().catch(() => null),
-            checkAuthStatusAction().catch(() => null),
-          ]);
-          if (authRes?.isAuthenticated && authRes.user) {
-            setCurrentUser(authRes.user as any);
-          }
-          if (dbPlans && dbPlans.length > 0) {
-            storeEngine.setPlans(dbPlans);
-            setPlans(dbPlans);
-          }
-          if (userStoresRes && userStoresRes.success && userStoresRes.stores && userStoresRes.stores.length > 1) {
-            setMerchantStores(userStoresRes.stores);
-          }
-          if (s) {
-            setStore(s as any);
-            // Seed SWR cache immediately so Overview/Products/Orders pages render without redundant network wait
-            swrMutate(`store-${slug}`, s, false);
-            
-            // Fetch Real Notifications non-blockingly
-            getStoreNotificationsAction(s.id)
-              .then((notifsRes) => {
-                if (notifsRes && notifsRes.success && notifsRes.data) {
-                  setNotificationsData(notifsRes.data);
-                  handleNotifDataRef.current(notifsRes.data, s);
-                  if (notifsRes.data.systemBroadcasts && notifsRes.data.systemBroadcasts.length > 0) {
-                    setBroadcasts(notifsRes.data.systemBroadcasts);
-                  }
-                }
-              })
-              .catch((notifErr) => {
-                console.warn('Notifications fetch skipped:', notifErr);
-              });
-          }
-        } catch (err) {
-          console.error('MerchantLayout loadData error:', err);
+      if (!slug) return;
+      try {
+        const boot = await getMerchantBootstrapAction(slug);
+        if (!boot?.success || !boot.store) return;
+
+        if (boot.user) {
+          setCurrentUser(boot.user as any);
         }
+        if (Array.isArray(boot.plans) && boot.plans.length > 0) {
+          storeEngine.setPlans(boot.plans);
+          setPlans(boot.plans);
+        }
+        if (Array.isArray(boot.userStores) && boot.userStores.length > 1) {
+          setMerchantStores(boot.userStores);
+        }
+
+        const s = boot.store;
+        setStore(s as any);
+        // Seed SWR + localStorage fallback immediately so Overview/Products/Orders skip duplicate roundtrips
+        swrMutate(`store-${slug}`, s, false);
+        writeMerchantSwrFallback(`store-${slug}`, s);
+
+        if (boot.notifications) {
+          setNotificationsData(boot.notifications);
+          handleNotifDataRef.current(boot.notifications, s);
+          if (boot.notifications.systemBroadcasts && boot.notifications.systemBroadcasts.length > 0) {
+            setBroadcasts(boot.notifications.systemBroadcasts);
+          }
+        }
+      } catch (err) {
+        console.error('MerchantLayout loadData error:', err);
       }
     }
-    
+
     loadData();
     setBroadcasts(storeEngine.getBroadcasts());
   }, [slug]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncLite = () => setIsLiteMode(getAdaptivePollingConfig().isSlow);
+    syncLite();
+    window.addEventListener(LITE_MODE_EVENT, syncLite);
+    const conn = (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection;
+    conn?.addEventListener?.('change', syncLite);
+    return () => {
+      window.removeEventListener(LITE_MODE_EVENT, syncLite);
+      conn?.removeEventListener?.('change', syncLite);
+    };
+  }, []);
 
   // ⛔ Guard: If logged in as CUSTOMER, prevent them from accessing merchant management
   useEffect(() => {
@@ -579,10 +589,19 @@ export default function MerchantLayout({
       }
     };
 
-    const interval = setInterval(checkLiveUpdates, 20000);
+    let interval: ReturnType<typeof setInterval> | null = null;
+    const scheduleLiveInterval = () => {
+      if (interval) clearInterval(interval);
+      const { notificationsRefreshMs } = getAdaptivePollingConfig();
+      interval = setInterval(checkLiveUpdates, notificationsRefreshMs);
+    };
+
+    scheduleLiveInterval();
+    window.addEventListener(LITE_MODE_EVENT, scheduleLiveInterval);
 
     return () => {
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
+      window.removeEventListener(LITE_MODE_EVENT, scheduleLiveInterval);
       window.removeEventListener('storage', handleStorage);
     };
   }, [slug, router]);
@@ -1354,6 +1373,30 @@ export default function MerchantLayout({
                 </>
               )}
             </div>
+
+            {/* Lite Mode Toggle for 0.5-1.5 Mbps Connections */}
+            <button
+              type="button"
+              onClick={() => {
+                const nextPref = isLiteMode ? 'normal' : 'lite';
+                setLiteModePreference(nextPref);
+                setIsLiteMode(nextPref === 'lite');
+                toast.success(
+                  nextPref === 'lite'
+                    ? 'تم تفعيل الوضع الخفيف للإنترنت البطيء ⚡'
+                    : 'تم تفعيل التحديث التلقائي العادي'
+                );
+              }}
+              className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors ${
+                isLiteMode
+                  ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                  : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+              }`}
+              title={isLiteMode ? 'وضع توفير البيانات والإنترنت البطيء مفعّل (اضغط للتبديل)' : 'تبديل إلى وضع الإنترنت البطيء لتوفير البيانات'}
+            >
+              <Zap className={`w-3 h-3 ${isLiteMode ? 'text-amber-500' : 'text-slate-400'}`} />
+              <span>{isLiteMode ? 'الوضع الخفيف' : 'تحديث تلقائي'}</span>
+            </button>
 
             {/* Live Visitors Pill Indicator */}
             <LiveVisitorPill storeId={store.slug} />

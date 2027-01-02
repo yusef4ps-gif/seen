@@ -171,6 +171,7 @@ model Order {
   @@unique([storeId, idempotencyKey])
   @@index([storeId])
   @@index([storeId, status])
+  @@index([storeId, createdAt])
   @@index([createdAt])
 }
 
@@ -216,6 +217,7 @@ model Customer {
   @@unique([storeId, email])
   @@unique([storeId, phone])
   @@index([storeId])
+  @@index([storeId, lastLoginAt])
 }
 
 model AbandonedCart {
@@ -233,6 +235,7 @@ model AbandonedCart {
   store          Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
   @@index([storeId, recovered])
+  @@index([storeId, abandonedAt])
 }
 
 model SystemBroadcast {

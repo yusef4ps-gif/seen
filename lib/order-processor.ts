@@ -10,6 +10,7 @@ import {
   invalidateCachedProducts,
   invalidateCachedCoupons,
   invalidateCachedNotifications,
+  invalidateCachedOrders,
 } from '@/lib/server-cache';
 import { distributedCacheDelete, purgeNetlifyCacheTags } from '@/lib/distributed-cache';
 
@@ -615,6 +616,7 @@ async function createAuthoritativeOrderInner(
     invalidateCachedProducts(effectiveStoreId);
     invalidateCachedCoupons(effectiveStoreId);
     invalidateCachedNotifications(effectiveStoreId);
+    invalidateCachedOrders(effectiveStoreId);
     void distributedCacheDelete('products', [effectiveStoreId]);
     void purgeNetlifyCacheTags([`products-${effectiveStoreId}`, 'products-all']);
 

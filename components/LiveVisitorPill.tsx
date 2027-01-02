@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { getAdaptivePollingConfig, LITE_MODE_EVENT } from '@/lib/network-lite';
 
 interface Props {
   storeId: string;
@@ -11,8 +12,10 @@ export default function LiveVisitorPill({ storeId }: Props) {
 
   useEffect(() => {
     if (!storeId) return;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
 
     const fetchVisitors = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const res = await fetch(`/api/ping?storeId=${storeId}`);
         if (res.ok) {
@@ -21,14 +24,25 @@ export default function LiveVisitorPill({ storeId }: Props) {
             setActiveVisitors(data.activeVisitorsNow);
           }
         }
-      } catch (error) {
+      } catch {
         // ignore errors
       }
     };
 
+    const startTimer = () => {
+      if (intervalId) clearInterval(intervalId);
+      const { visitorsRefreshMs } = getAdaptivePollingConfig();
+      intervalId = setInterval(fetchVisitors, visitorsRefreshMs);
+    };
+
     fetchVisitors();
-    const interval = setInterval(fetchVisitors, 10000);
-    return () => clearInterval(interval);
+    startTimer();
+    window.addEventListener(LITE_MODE_EVENT, startTimer);
+
+    return () => {
+      if (intervalId) clearInterval(intervalId);
+      window.removeEventListener(LITE_MODE_EVENT, startTimer);
+    };
   }, [storeId]);
 
   return (

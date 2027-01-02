@@ -13,6 +13,7 @@ export interface CachedDigitalAsset {
 interface SeenServerCacheRegistry {
   stores: Map<string, CacheEntry<any>>;
   products: Map<string, CacheEntry<any[]>>;
+  orders: Map<string, CacheEntry<any[]>>;
   reviews: Map<string, CacheEntry<any[]>>;
   coupons: Map<string, CacheEntry<any[]>>;
   notifications: Map<string, CacheEntry<any>>;
@@ -30,6 +31,7 @@ function getRegistry(): SeenServerCacheRegistry {
     globalForCache.__seenServerCache = {
       stores: new Map(),
       products: new Map(),
+      orders: new Map(),
       reviews: new Map(),
       coupons: new Map(),
       notifications: new Map(),
@@ -37,6 +39,9 @@ function getRegistry(): SeenServerCacheRegistry {
       blockedIps: new Map(),
       plans: null,
     };
+  }
+  if (!globalForCache.__seenServerCache.orders) {
+    globalForCache.__seenServerCache.orders = new Map();
   }
   if (!globalForCache.__seenServerCache.notifications) {
     globalForCache.__seenServerCache.notifications = new Map();
@@ -127,6 +132,30 @@ export function invalidateCachedProducts(storeId?: string | null): void {
     return;
   }
   reg.products.delete(storeId);
+}
+
+export function getCachedOrders(storeId: string): any[] | null {
+  const entry = getRegistry().orders.get(storeId);
+  if (entry && entry.expires > Date.now()) {
+    return entry.data;
+  }
+  if (entry) getRegistry().orders.delete(storeId);
+  return null;
+}
+
+export function setCachedOrders(storeId: string, orders: any[], ttlMs = 15_000): void {
+  const reg = getRegistry();
+  pruneIfOversized(reg.orders, 300);
+  reg.orders.set(storeId, { data: orders, expires: Date.now() + ttlMs });
+}
+
+export function invalidateCachedOrders(storeId?: string | null): void {
+  const reg = getRegistry();
+  if (!storeId) {
+    reg.orders.clear();
+    return;
+  }
+  reg.orders.delete(storeId);
 }
 
 export function getCachedReviews(storeId: string): any[] | null {
